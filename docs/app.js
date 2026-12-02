@@ -37,7 +37,9 @@ function savePinnedIds(set) {
 
 let state = {
   payload: null,
-  selectedEventId: 'TODAY',
+  selectedEventId: 'FEATURED', // 'FEATURED' (当日→次回→直近を自動選択) | 'ALL' | event.id
+  featuredDate: null,
+  featuredLabel: '',
   statusFilter: 'all', // 'all' | 'counting' | 'final'
   initializedSelection: false,
   query: '',
@@ -59,6 +61,29 @@ function getTargetElectionDateJst() {
   const m = String(jst.getUTCMonth() + 1).padStart(2, '0');
   const d = String(jst.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+/**
+ * トップに自動表示する「注目投開票日」を決定する
+ * 1. 当日(targetDate)の選挙があれば当日（「本日の開票対象」）
+ * 2. なければ未来で一番近い投開票日（「次回の選挙予定」— 木曜・金曜に週末予定が見える）
+ * 3. 未来がまだ未登録なら直近の過去投開票日（「直近の選挙結果」）
+ */
+function pickFeaturedElectionDate(elections) {
+  const targetDate = getTargetElectionDateJst();
+  const dates = [...new Set((elections || []).map((e) => e.election_date).filter(Boolean))].sort();
+  if (dates.length === 0) {
+    return { date: targetDate, label: `本日の開票対象（${targetDate}）` };
+  }
+  if (dates.includes(targetDate)) {
+    return { date: targetDate, label: `本日の開票対象（${targetDate}）` };
+  }
+  const upcoming = dates.find((d) => d > targetDate);
+  if (upcoming) {
+    return { date: upcoming, label: `次回の選挙予定（${upcoming}）` };
+  }
+  const latestPast = dates[dates.length - 1];
+  return { date: latestPast, label: `直近の選挙結果（${latestPast}）` };
 }
 
 function fmtNum(n) {
@@ -535,11 +560,10 @@ function render() {
   const app = document.getElementById('app');
   if (!state.payload) return;
 
-  const targetDate = getTargetElectionDateJst();
   const q = state.query.trim().toLowerCase();
   const baseList = (state.payload.elections || []).filter((e) => {
-    if (state.selectedEventId === 'TODAY') {
-      if (e.election_date !== targetDate) return false;
+    if (state.selectedEventId === 'FEATURED') {
+      if (state.featuredDate && e.election_date !== state.featuredDate) return false;
     } else if (state.selectedEventId !== 'ALL' && e.event_id !== state.selectedEventId) {
       return false;
     }
@@ -556,10 +580,7 @@ function render() {
   });
 
   if (baseList.length === 0) {
-    app.innerHTML =
-      state.selectedEventId === 'TODAY'
-        ? `<div class="empty-box">本日（${escapeHtml(targetDate)}）の開票対象選挙はありません。<br>上のプルダウンから過去の選挙イベントを選択できます。</div>`
-        : '<div class="empty-box">該当する選挙データがありません。</div>';
+    app.innerHTML = '<div class="empty-box">該当する選挙データがありません。</div>';
     return;
   }
 
@@ -584,9 +605,8 @@ function render() {
 
 function populateEvents(events) {
   const sel = document.getElementById('event-select');
-  const targetDate = getTargetElectionDateJst();
   const options = [
-    `<option value="TODAY">本日の開票対象（${escapeHtml(targetDate)}）</option>`,
+    `<option value="FEATURED">${escapeHtml(state.featuredLabel || '直近の選挙')}</option>`,
     '<option value="ALL">すべての選挙イベント</option>',
   ];
   for (const ev of events || []) {
@@ -619,10 +639,12 @@ async function loadData() {
       modeBadge.classList.add('hidden');
     }
 
+    const featured = pickFeaturedElectionDate(payload.elections);
+    state.featuredDate = featured.date;
+    state.featuredLabel = featured.label;
+
     if (!state.initializedSelection) {
-      const targetDate = getTargetElectionDateJst();
-      const hasToday = (payload.elections || []).some((e) => e.election_date === targetDate);
-      state.selectedEventId = hasToday ? 'TODAY' : 'ALL';
+      state.selectedEventId = 'FEATURED';
       state.initializedSelection = true;
     }
 
