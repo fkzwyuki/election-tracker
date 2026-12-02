@@ -5,14 +5,17 @@
  * - 公開サイト上の latest.json から「投開票日 (election_date)」と「開票ステータス (status)」を自動取得します。
  * - 「投開票日の 20:00〜翌2:59」かつ「まだ確定(final)していない選挙があるとき」だけ GitHub Actions を起動します。
  * - 選挙のない日（平日・週末問わず）や、全選挙区が確定した後は自動でスキップするため、
- *   トリガーを15分おきで付けっぱなしにしても無駄な実行が起きません（離島の平日投票日なども自動対応）。
+ *   トリガーを5分おきで付けっぱなしにしても無駄な実行が起きません（離島の平日投票日なども自動対応）。
+ * - 週次PR作成時にスマホのGmailへ即時通知を送る Webhook（doPost）も同梱しています。
  *
  * 【スクリプト プロパティ（プロジェクトの設定）】
- * - GITHUB_TOKEN : Fine-grained PAT (対象リポジトリの Actions: Read and write 権限)
- * - GITHUB_OWNER : GitHubユーザー名 (例: fkzwyuki)
- * - GITHUB_REPO  : リポジトリ名 (例: election-tracker)
- * - DATA_URL     : (任意) 公開サイトの latest.json URL
- *                  未設定時は https://election-tracker-dpfp.pages.dev/data/latest.json を使用
+ * - GITHUB_TOKEN  : Fine-grained PAT (対象リポジトリの Actions: Read and write 権限)
+ * - GITHUB_OWNER  : GitHubユーザー名 (例: fkzwyuki)
+ * - GITHUB_REPO   : リポジトリ名 (例: election-tracker)
+ * - DATA_URL      : (任意) 公開サイトの latest.json URL
+ *                   未設定時は https://election-tracker-dpfp.pages.dev/data/latest.json を使用
+ * - NOTIFY_SECRET : PR通知Webhookの認証用シークレット（任意の英数字文字列）
+ * - NOTIFY_EMAIL  : (任意) PR通知先のメールアドレス（未設定時は自分のGmailに送信）
  */
 
 const DEFAULT_DATA_URL = 'https://election-tracker-dpfp.pages.dev/data/latest.json';
@@ -120,4 +123,57 @@ function dispatchWorkflow(includeAll) {
   });
 
   Logger.log('Status: ' + res.getResponseCode() + ' ' + res.getContentText());
+}
+
+/**
+ * PR作成時のスマホGmail即時通知用 Webhook（ウェブアプリとしてデプロイ）
+ */
+function doPost(e) {
+  try {
+    const raw = (e && e.postData && e.postData.contents) || '{}';
+    const data = JSON.parse(raw);
+    const props = PropertiesService.getScriptProperties();
+    const expectedSecret = props.getProperty('NOTIFY_SECRET');
+
+    if (!expectedSecret || data.secret !== expectedSecret) {
+      return ContentService.createTextOutput(
+        JSON.stringify({ ok: false, error: 'unauthorized' })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    const to = props.getProperty('NOTIFY_EMAIL') || Session.getEffectiveUser().getEmail();
+    const subject = data.subject || '【選挙トラッカー】PR目検依頼';
+    const prUrl = data.prUrl ? String(data.prUrl).trim() : '';
+    let body = data.body ? String(data.body) : '';
+
+    if (prUrl && body.indexOf(prUrl) === -1) {
+      body = 'PR URL: ' + prUrl + '\n\n' + body;
+    }
+    if (!body) {
+      body = '新しい選挙マスタのPull Requestが作成されました。内容を確認して問題なければMergeしてください。';
+    }
+
+    GmailApp.sendEmail(to, subject, body);
+    return ContentService.createTextOutput(
+      JSON.stringify({ ok: true })
+    ).setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService.createTextOutput(
+      JSON.stringify({ ok: false, error: err.message })
+    ).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+/**
+ * Gmail送信権限の承認およびスマホ受信テスト用（初回にGASエディタから1回実行）
+ */
+function testNotifyEmail() {
+  const props = PropertiesService.getScriptProperties();
+  const to = props.getProperty('NOTIFY_EMAIL') || Session.getEffectiveUser().getEmail();
+  GmailApp.sendEmail(
+    to,
+    '【テスト】地方選トラッカー PR通知テスト',
+    'このメールが届けば、GASからのPR目検通知は正常に設定されています。'
+  );
+  Logger.log('テストメールを送信しました: ' + to);
 }
