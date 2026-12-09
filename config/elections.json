@@ -5,6 +5,11 @@
   },
   "events": [
     {
+      "id": "2026-12-local",
+      "name": "2026年12月 地方自治体選挙",
+      "description": "茨城県議選・笠間市議選・宝達志水町議選など"
+    },
+    {
       "id": "2026-11-local",
       "name": "2026年11月 地方自治体選挙",
       "description": "直近の地方選（鳥取市議選・松戸市議選）"
@@ -22,9 +27,169 @@
   ],
   "elections": [
     {
+      "id": "2026-12-13-ibaraki-pref-takahagi-kitaibaraki",
+      "event_id": "2026-12-local",
+      "active": true,
+      "prefecture": "茨城県",
+      "municipality": "高萩市・北茨城市",
+      "name": "茨城県議会議員一般選挙（高萩市・北茨城市）",
+      "election_date": "2026-12-13",
+      "seats": 2,
+      "total_candidates": 3,
+      "portal_url": "https://www.pref.ibaraki.jp/somu/shichoson/senkyo/senkan/r8kengisen/r8kengisokuho.html",
+      "results_url": "",
+      "discover_link_keywords": ["高萩", "北茨城", "開票速報", "開票"],
+      "pdf_link_keywords": ["高萩", "北茨城", "開票速報", "開票"],
+      "watch_candidates": [
+        {
+          "name": "おおあし 光司",
+          "aliases": ["おおあし光司", "大足光司", "大足 光司", "おおあし", "大足"],
+          "status_tag": "公認・現職"
+        }
+      ],
+      "parser": {
+        "type": "auto_html_table",
+        "encoding": "auto",
+        "name_column_hint": ["候補者", "氏名", "立候補者"],
+        "votes_column_hint": ["得票", "票数", "計"],
+        "progress_regex": "開票率[：:\\s]*([0-9]+(?:\\.[0-9]+)?)\\s*[%％]",
+        "total_votes_cast_regex": "(?:投票総数|投票者数)[：:\\s]*([0-9,]+)",
+        "updated_at_regex": "((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*現在"
+      },
+      "notes": "2026/12/13 投開票（県選管ページで高萩市・北茨城市合算を確認）。届出表記はおおあし光司。"
+    },
+    {
+      "id": "2026-12-13-ibaraki-pref-hitachinaka",
+      "event_id": "2026-12-local",
+      "active": true,
+      "prefecture": "茨城県",
+      "municipality": "ひたちなか市",
+      "name": "茨城県議会議員一般選挙（ひたちなか市）",
+      "election_date": "2026-12-13",
+      "seats": 3,
+      "total_candidates": 5,
+      "portal_url": "https://www.city.hitachinaka.lg.jp/shisei/senkyo/sokuho/index.html",
+      "results_url": "",
+      "discover_link_keywords": ["開票速報", "開票結果", "開票", "速報"],
+      "pdf_link_keywords": ["開票速報", "開票結果", "開票"],
+      "watch_candidates": [
+        {
+          "name": "北原 祐二",
+          "aliases": ["北原祐二", "北原ゆうじ", "きたはらゆうじ", "北原", "きたはら"],
+          "status_tag": "公認・新人"
+        }
+      ],
+      "parser": {
+        "type": "auto_html_table",
+        "encoding": "auto",
+        "name_column_hint": ["候補者", "氏名", "立候補者"],
+        "votes_column_hint": ["得票", "票数", "計"],
+        "progress_regex": "開票率[：:\\s]*([0-9]+(?:\\.[0-9]+)?)\\s*[%％]",
+        "total_votes_cast_regex": "(?:投票総数|投票者数)[：:\\s]*([0-9,]+)",
+        "updated_at_regex": "((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*現在"
+      },
+      "notes": "2026/12/13 投開票。ひたちなか市選管の速報ページを優先参照（県選管: https://www.pref.ibaraki.jp/somu/shichoson/senkyo/senkan/r8kengisen/r8kengisokuho.html ）。"
+    },
+    {
+      "id": "2026-12-13-ibaraki-pref-tsukuba",
+      "event_id": "2026-12-local",
+      "active": true,
+      "prefecture": "茨城県",
+      "municipality": "つくば市",
+      "name": "茨城県議会議員一般選挙（つくば市）",
+      "election_date": "2026-12-13",
+      "seats": 5,
+      "total_candidates": 10,
+      "portal_url": "https://www.city.tsukuba.lg.jp/shisei/senkyo/kengikai2026/index.html",
+      "results_url": "",
+      "discover_link_keywords": ["開票速報", "開票結果", "開票", "速報"],
+      "pdf_link_keywords": ["開票速報", "開票結果", "開票"],
+      "watch_candidates": [
+        {
+          "name": "長谷澤 和宏",
+          "aliases": ["長谷澤和宏", "長谷沢和宏", "はせざわかずひろ", "長谷澤", "長谷沢", "はせざわ"],
+          "status_tag": "公認・新人"
+        }
+      ],
+      "parser": {
+        "type": "auto_html_table",
+        "encoding": "auto",
+        "name_column_hint": ["候補者", "氏名", "立候補者"],
+        "votes_column_hint": ["得票", "票数", "計"],
+        "progress_regex": "開票率[：:\\s]*([0-9]+(?:\\.[0-9]+)?)\\s*[%％]",
+        "total_votes_cast_regex": "(?:投票総数|投票者数)[：:\\s]*([0-9,]+)",
+        "updated_at_regex": "((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*現在"
+      },
+      "notes": "2026/12/13 18:00投票締切。つくば市選管の特設ページを優先参照。旧字体(澤)・新字体(沢)の双方をaliases登録済み。"
+    },
+    {
+      "id": "2026-12-13-ibaraki-kasama-city",
+      "event_id": "2026-12-local",
+      "active": true,
+      "prefecture": "茨城県",
+      "municipality": "笠間市",
+      "name": "笠間市議会議員一般選挙",
+      "election_date": "2026-12-13",
+      "seats": 20,
+      "total_candidates": 28,
+      "portal_url": "https://www.city.kasama.lg.jp/page/dir017877.html",
+      "results_url": "",
+      "discover_link_keywords": ["市議", "開票速報", "開票結果", "開票", "速報"],
+      "pdf_link_keywords": ["市議", "開票速報", "開票結果", "開票"],
+      "watch_candidates": [
+        {
+          "name": "羽方 義典",
+          "aliases": ["羽方義典", "はかたよしのり", "羽方", "はかた"],
+          "status_tag": "公認・新人"
+        }
+      ],
+      "parser": {
+        "type": "auto_html_table",
+        "encoding": "auto",
+        "name_column_hint": ["候補者", "氏名", "立候補者"],
+        "votes_column_hint": ["得票", "票数", "計"],
+        "progress_regex": "開票率[：:\\s]*([0-9]+(?:\\.[0-9]+)?)\\s*[%％]",
+        "total_votes_cast_regex": "(?:投票総数|投票者数)[：:\\s]*([0-9,]+)",
+        "updated_at_regex": "((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*現在"
+      },
+      "notes": "2026/12/13 18:00投票締切・20:00開票開始予定。県議選と同日開催のため市議選キーワードを優先。"
+    },
+    {
+      "id": "2026-12-13-ishikawa-hodatsushimizu-town",
+      "event_id": "2026-12-local",
+      "active": true,
+      "prefecture": "石川県",
+      "municipality": "宝達志水町",
+      "name": "宝達志水町議会議員選挙",
+      "election_date": "2026-12-13",
+      "seats": 12,
+      "total_candidates": 14,
+      "portal_url": "https://www.hodatsushimizu.jp/",
+      "results_url": "",
+      "discover_link_keywords": ["町議", "開票速報", "開票結果", "開票", "速報"],
+      "pdf_link_keywords": ["町議", "開票速報", "開票結果", "開票"],
+      "watch_candidates": [
+        {
+          "name": "松本 由理子",
+          "aliases": ["松本由理子", "まつもとゆりこ", "松本", "まつもと"],
+          "status_tag": "公認・現職"
+        }
+      ],
+      "parser": {
+        "type": "auto_html_table",
+        "encoding": "auto",
+        "name_column_hint": ["候補者", "氏名", "立候補者"],
+        "votes_column_hint": ["得票", "票数", "計"],
+        "progress_regex": "開票率[：:\\s]*([0-9]+(?:\\.[0-9]+)?)\\s*[%％]",
+        "total_votes_cast_regex": "(?:投票総数|投票者数)[：:\\s]*([0-9,]+)",
+        "updated_at_regex": "((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*現在"
+      },
+      "notes": "2026/12/13 投開票。当日速報ページURLが公開されたら results_url に直接設定すると確実です。"
+    },
+    {
       "id": "2026-11-22-tottori-city",
       "event_id": "2026-11-local",
-      "active": true,
+      "active": false,
       "prefecture": "鳥取県",
       "municipality": "鳥取市",
       "name": "鳥取市議会議員選挙",
