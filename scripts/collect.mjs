@@ -128,6 +128,8 @@ function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結�
     const href = m[1].trim();
     const text = stripTags(m[2]);
     if (!href || href.startsWith('#') || href.startsWith('javascript:')) continue;
+    if (text.includes('過去')) continue;
+    if (/投票速報|投票結果|投票状況|期日前|選挙公報|立候補/.test(text) && !/開票/.test(text)) continue;
 
     let score = 0;
     for (const kw of keywords) {
@@ -135,18 +137,22 @@ function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結�
       if (href.toLowerCase().includes(kw.toLowerCase())) score += 1;
     }
     if (text.includes('開票速報') || text.includes('開票結果')) score += 5;
+
+    const timeKey = extractTimeSortKey(text);
+    if (text.includes('開票') && timeKey > 0) score += 6;
+    if (/(?:投票[・･]?開票|投開票)/.test(text) && timeKey === 0) score -= 3;
     if (href.toLowerCase().endsWith('.pdf')) score -= 1; // HTML表を優先
 
     if (score > 0) {
       try {
         const resolved = new URL(href, baseUrl).toString();
-        candidates.push({ url: resolved, text, score });
+        candidates.push({ url: resolved, text, score, timeKey });
       } catch {
         // ignore invalid URL
       }
     }
   }
-  candidates.sort((a, b) => b.score - a.score);
+  candidates.sort((a, b) => b.score - a.score || b.timeKey - a.timeKey);
   return candidates[0] || null;
 }
 
@@ -179,15 +185,31 @@ function discoverLatestPdfLink(html, baseUrl, keywords = ['開票速報', '開�
     if (/投票速報|選挙公報|立候補|宣誓書|閉鎖時刻|事務所/.test(text) && !/開票/.test(text)) {
       continue;
     }
+    if (/有効[・･]?無効|党派別|投票者数|投票内訳/.test(text) && !/候補者別/.test(text)) {
+      continue;
+    }
     const matched = keywords.some((kw) => text.includes(kw) || href.toLowerCase().includes(kw.toLowerCase()));
     if (!matched) continue;
+
+    // 同一ブロック直前のテキスト（例: 茨城県選管の <p><a ...xlsx>22時00分現在...</a>、<a ...pdf>候補者別得票数...</a></p>）から時刻・確定を補完
+    const rawSlice = html.slice(Math.max(0, m.index - 240), m.index);
+    const blockStartMatches = [...rawSlice.matchAll(/<(?:p|li|tr|div|h[1-6]|br)\b[^>]*>/gi)];
+    const lastBlock = blockStartMatches.length > 0 ? blockStartMatches[blockStartMatches.length - 1] : null;
+    const blockSlice = lastBlock ? rawSlice.slice(lastBlock.index) : rawSlice;
+    const contextText = stripTags(blockSlice);
+    const timeKey = extractTimeSortKey(`${contextText} ${text}`);
+    const contextTimeMatch = normalizeText(contextText).match(
+      /(最終|確定|[0-9]{1,2}\s*(?:時|:)\s*[0-9]{1,2}分?(?:\s*(?:現在|確定))?)/
+    );
+    const displayText =
+      extractTimeSortKey(text) === 0 && contextTimeMatch ? `${contextTimeMatch[1]} ${text}` : text;
 
     try {
       const resolved = new URL(href, baseUrl).toString();
       hits.push({
         url: resolved,
-        text,
-        timeKey: extractTimeSortKey(text),
+        text: displayText,
+        timeKey,
         order,
       });
     } catch {
@@ -253,7 +275,7 @@ async function parsePdfWithGemini(pdfBuf, electionCfg) {
     throw new Error('画像PDFを検出しましたが GEMINI_API_KEY が未設定です（GitHub Secretsに設定してください）');
   }
 
-  const prompt = [
+  const promptLines = [
     `これは日本の地方選挙（${electionCfg.name}）の開票速報PDFです。`,
     '以下のJSON形式のみを厳密に出力してください（マークダウンや説明文は不要）。',
     '{',
@@ -270,7 +292,16 @@ async function parsePdfWithGemini(pdfBuf, electionCfg) {
     '- 取り消し線が引かれている行、または「辞退」「死亡」「立候補取消」「失格」等の注記がある候補者は candidates に含めないでください。',
     '- 合計・無効票・按分切捨票などの集計行は candidates に含めないでください。',
     '- 得票数はカンマなしの数値（按分小数がある場合は小数）にしてください。',
-  ].join('\n');
+  ];
+  if (electionCfg.district_hint) {
+    promptLines.push(
+      `- このPDFに複数の選挙区や市町村別内訳が含まれている場合は、必ず「${electionCfg.district_hint}」選挙区の「選挙区計」行の候補者・得票数・開票率のみを抽出してください（他選挙区の候補者や、市町村別の内訳行は含めないでください）。`
+    );
+    promptLines.push(
+      `- 「${electionCfg.district_hint}」選挙区の開票率が100%または「*」「確定」表記となっている場合は、他選挙区が途中でも progress_pct を 100、is_final を true にしてください。`
+    );
+  }
+  const prompt = promptLines.join('\n');
 
   function buildBody(withThinkingBudgetZero) {
     const generationConfig = {
@@ -482,7 +513,7 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
   const progressPct = progressMatch ? Number(progressMatch[1]) : null;
 
   const totalVotesRegex = new RegExp(
-    parserCfg.total_votes_cast_regex || '(?:投票総数|投票者数|有効投票)[：:\\s]*([0-9,]+)'
+    parserCfg.total_votes_cast_regex || '(?:投票者総数|投票総数|投票者数|有効投票)[：:\\s]*([0-9,]+)'
   );
   const totalVotesMatch = plainText.match(totalVotesRegex);
   const totalVotesCast = totalVotesMatch ? parseNumber(totalVotesMatch[1]) : null;
@@ -808,13 +839,23 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
         targetUrl = discovered.url;
         console.log(`[${electionCfg.id}] 速報リンク検出: ${discovered.text} -> ${targetUrl}`);
       } else {
-        // まだ速報リンクが出ていない（開票前）
-        return buildElectionReport(electionCfg, {
-          status: 'pre_count',
-          progressPct: 0,
-          officialUpdatedAt: '開票速報ページ未公開',
-          sourceUrl: electionCfg.portal_url,
-        });
+        const directPdf = discoverLatestPdfLink(
+          portal.html,
+          portal.finalUrl,
+          electionCfg.pdf_link_keywords || ['開票速報', '開票結果']
+        );
+        if (directPdf) {
+          targetUrl = portal.finalUrl;
+          console.log(`[${electionCfg.id}] ポータル直下のPDF検出: ${directPdf.text} -> ${directPdf.url}`);
+        } else {
+          // まだ速報リンクが出ていない（開票前）
+          return buildElectionReport(electionCfg, {
+            status: 'pre_count',
+            progressPct: 0,
+            officialUpdatedAt: '開票速報ページ未公開',
+            sourceUrl: electionCfg.portal_url,
+          });
+        }
       }
     }
 
