@@ -469,7 +469,15 @@ function parseCandidatesFromTables(tables, parserCfg = {}) {
     for (let i = 0; i < Math.min(3, rows.length); i++) {
       const row = rows[i];
       const nIdx = row.findIndex((c) => nameHints.some((h) => c.includes(h)));
-      const vIdx = row.findIndex((c) => voteHints.some((h) => c.includes(h)));
+      const nonVoteColRe = /順位|得票順|得票率|割合|比率|番号/;
+      let vIdx = row.findIndex(
+        (c, idx) => idx !== nIdx && !nonVoteColRe.test(c) && /得票数|票数/.test(c)
+      );
+      if (vIdx === -1) {
+        vIdx = row.findIndex(
+          (c, idx) => idx !== nIdx && !nonVoteColRe.test(c) && voteHints.some((h) => c.includes(h))
+        );
+      }
       if (nIdx !== -1 && vIdx !== -1 && nIdx !== vIdx) {
         headerIdx = i;
         nameCol = nIdx;
@@ -519,7 +527,7 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
   const totalVotesCast = totalVotesMatch ? parseNumber(totalVotesMatch[1]) : null;
 
   const updatedAtRegex = new RegExp(
-    parserCfg.updated_at_regex || '((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*現在'
+    parserCfg.updated_at_regex || '((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*(?:現在|確定)'
   );
   const updatedAtMatch = plainText.match(updatedAtRegex);
   const officialUpdatedAt = updatedAtMatch ? updatedAtMatch[1] : null;
