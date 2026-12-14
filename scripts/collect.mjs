@@ -269,17 +269,12 @@ async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function parsePdfWithGemini(pdfBuf, electionCfg) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('画像PDFを検出しましたが GEMINI_API_KEY が未設定です（GitHub Secretsに設定してください）');
-  }
-
+function buildExtractionPrompt(sourceKindLabel, electionCfg, extraNotes = []) {
   const promptLines = [
-    `これは日本の地方選挙（${electionCfg.name}）の開票速報PDFです。`,
+    `これは日本の地方選挙（${electionCfg.name}）の開票速報${sourceKindLabel}です。`,
     '以下のJSON形式のみを厳密に出力してください（マークダウンや説明文は不要）。',
     '{',
-    '  "official_updated_at": "PDF記載の時刻や確定表記（例: 22時15分現在、最終など。不明ならnull）",',
+    '  "official_updated_at": "記載の時刻や確定表記（例: 22時15分現在、22時36分確定、最終など。不明ならnull）",',
     '  "progress_pct": 開票率の数値（%記号なし、例: 25.77。最終/確定なら100。不明ならnull）,',
     '  "total_votes_cast": 投票者総数または投票総数の整数（不明ならnull）,',
     '  "remaining_votes": 残票数の整数（記載があれば。なければnull）,',
@@ -290,18 +285,28 @@ async function parsePdfWithGemini(pdfBuf, electionCfg) {
     '}',
     '注意点:',
     '- 取り消し線が引かれている行、または「辞退」「死亡」「立候補取消」「失格」等の注記がある候補者は candidates に含めないでください。',
-    '- 合計・無効票・按分切捨票などの集計行は candidates に含めないでください。',
+    '- 合計・無効票・按分切捨票・得票順・届出番号・得票率(%)などの列や集計行を誤って得票数にしないでください。',
     '- 得票数はカンマなしの数値（按分小数がある場合は小数）にしてください。',
   ];
   if (electionCfg.district_hint) {
     promptLines.push(
-      `- このPDFに複数の選挙区や市町村別内訳が含まれている場合は、必ず「${electionCfg.district_hint}」選挙区の「選挙区計」行の候補者・得票数・開票率のみを抽出してください（他選挙区の候補者や、市町村別の内訳行は含めないでください）。`
+      `- 複数の選挙区や市町村別内訳が含まれている場合は、必ず「${electionCfg.district_hint}」選挙区の「選挙区計」行の候補者・得票数・開票率のみを抽出してください（他選挙区の候補者や、市町村別の内訳行は含めないでください）。`
     );
     promptLines.push(
       `- 「${electionCfg.district_hint}」選挙区の開票率が100%または「*」「確定」表記となっている場合は、他選挙区が途中でも progress_pct を 100、is_final を true にしてください。`
     );
   }
-  const prompt = promptLines.join('\n');
+  for (const note of extraNotes) {
+    if (note) promptLines.push(note);
+  }
+  return promptLines.join('\n');
+}
+
+async function callGeminiStructuredExtraction(parts, electionCfg) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY が未設定です（GitHub Secretsに設定してください）');
+  }
 
   function buildBody(withThinkingBudgetZero) {
     const generationConfig = {
@@ -312,19 +317,7 @@ async function parsePdfWithGemini(pdfBuf, electionCfg) {
       generationConfig.thinkingConfig = { thinkingBudget: 0 };
     }
     return {
-      contents: [
-        {
-          parts: [
-            {
-              inline_data: {
-                mime_type: 'application/pdf',
-                data: pdfBuf.toString('base64'),
-              },
-            },
-            { text: prompt },
-          ],
-        },
-      ],
+      contents: [{ parts }],
       generationConfig,
     };
   }
@@ -426,6 +419,120 @@ async function parsePdfWithGemini(pdfBuf, electionCfg) {
   };
 }
 
+async function parsePdfWithGemini(pdfBuf, electionCfg) {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error('画像PDFを検出しましたが GEMINI_API_KEY が未設定です（GitHub Secretsに設定してください）');
+  }
+  const prompt = buildExtractionPrompt('PDF', electionCfg);
+  const parts = [
+    {
+      inline_data: {
+        mime_type: 'application/pdf',
+        data: pdfBuf.toString('base64'),
+      },
+    },
+    { text: prompt },
+  ];
+  return callGeminiStructuredExtraction(parts, electionCfg);
+}
+
+function extractCompactHtmlForLlm(html, electionCfg = {}, maxChars = 35000) {
+  if (!html) return '';
+  const bodyOnly = html
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|svg|header|footer|nav)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<\/tr>/gi, '\n')
+    .replace(/<\/t[hd]>/gi, ' | ')
+    .replace(/<(?:br|hr)\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6]|section|article)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+
+  // normalizeText は \s+ を半角スペース1つに潰すため、改行保持用に独自整形
+  const linePreserved = decodeHtmlEntities(bodyOnly)
+    .replace(/\u3000/g, ' ')
+    .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/％/g, '%')
+    .replace(/．/g, '.')
+    .replace(/，/g, ',')
+    .replace(/[ \t\r]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{2,}/g, '\n')
+    .trim();
+
+  if (linePreserved.length <= maxChars) return linePreserved;
+
+  const anchorKeywords = [];
+  for (const w of electionCfg.watch_candidates || []) {
+    if (w.name) anchorKeywords.push(w.name.replace(/\s+/g, ''), w.name.split(/\s+/)[0]);
+    for (const a of w.aliases || []) {
+      if (a && a.length >= 2) anchorKeywords.push(a);
+    }
+  }
+  anchorKeywords.push('開票速報', '開票結果', '開票');
+
+  let anchorIdx = -1;
+  for (const kw of anchorKeywords) {
+    if (!kw || kw.length < 2) continue;
+    const idx = linePreserved.indexOf(kw);
+    if (idx !== -1) {
+      anchorIdx = idx;
+      break;
+    }
+  }
+  if (anchorIdx === -1) return linePreserved.slice(0, maxChars);
+
+  const half = Math.floor(maxChars * 0.4);
+  const start = Math.max(0, anchorIdx - half);
+  return linePreserved.slice(start, start + maxChars);
+}
+
+function hasHtmlCountingSignals(html, electionCfg = {}) {
+  const plainText = stripTags(html);
+  if (!plainText) return false;
+  if (/開票開始前|開票準備中/.test(plainText) && !/開票率[：:\s]*[1-9]/.test(plainText)) {
+    return false;
+  }
+  if (/(?:投票結果|投票状況|投票速報)/.test(plainText) && !/得票/.test(plainText) && !/開票率/.test(plainText)) {
+    return false;
+  }
+  if (!plainText.includes('開票') || !/(?:開票率|得票|確定|票)/.test(plainText)) {
+    return false;
+  }
+
+  const compactBody = compactName(plainText);
+  const watchList = electionCfg.watch_candidates || [];
+  if (watchList.length === 0) return false;
+
+  return watchList.some((w) => {
+    const keys = [w.name, ...(w.aliases || [])].map(compactName).filter((k) => k.length >= 2);
+    return keys.some((k) => compactBody.includes(k));
+  });
+}
+
+async function parseHtmlWithGemini(html, electionCfg, reason = '') {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error('GEMINI_API_KEY が未設定です（GitHub Secretsに設定してください）');
+  }
+  const watchNames = (electionCfg.watch_candidates || []).map((w) => w.name).filter(Boolean);
+  const extraNotes = [];
+  if (watchNames.length > 0) {
+    extraNotes.push(`- 注目候補（参考）: ${watchNames.join('、')}`);
+  }
+  if (reason) {
+    extraNotes.push(`- 通常テーブル解析で異常（${reason}）が検知されたため、正しい得票数列を読み取ってください。`);
+  }
+  const compactHtml = extractCompactHtmlForLlm(html, electionCfg);
+  const prompt = [
+    buildExtractionPrompt('HTMLテキスト', electionCfg, extraNotes),
+    '',
+    '--- 対象ページ本文 ---',
+    compactHtml,
+  ].join('\n');
+
+  return callGeminiStructuredExtraction([{ text: prompt }], electionCfg);
+}
+
 // ---------------------------------------------------------------------------
 // HTMLテーブルからの汎用抽出（候補者名・得票数）
 // ---------------------------------------------------------------------------
@@ -520,19 +627,104 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
   const progressMatch = plainText.match(progressRegex);
   const progressPct = progressMatch ? Number(progressMatch[1]) : null;
 
-  const totalVotesRegex = new RegExp(
-    parserCfg.total_votes_cast_regex || '(?:投票者総数|投票総数|投票者数|有効投票)[：:\\s]*([0-9,]+)'
-  );
-  const totalVotesMatch = plainText.match(totalVotesRegex);
+  const defaultTotalVotesRe = /(?:投票者総数|投票総数|投票者数|有効投票)[：:\s]*([0-9,]+)/;
+  const cfgTotalVotesRe = parserCfg.total_votes_cast_regex
+    ? new RegExp(parserCfg.total_votes_cast_regex)
+    : defaultTotalVotesRe;
+  const totalVotesMatch = plainText.match(cfgTotalVotesRe) || plainText.match(defaultTotalVotesRe);
   const totalVotesCast = totalVotesMatch ? parseNumber(totalVotesMatch[1]) : null;
 
-  const updatedAtRegex = new RegExp(
-    parserCfg.updated_at_regex || '((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*(?:現在|確定)'
-  );
-  const updatedAtMatch = plainText.match(updatedAtRegex);
+  const defaultUpdatedAtRe = /((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\s*(?:現在|確定)/;
+  const cfgUpdatedAtRe = parserCfg.updated_at_regex
+    ? new RegExp(parserCfg.updated_at_regex)
+    : defaultUpdatedAtRe;
+  const updatedAtMatch = plainText.match(cfgUpdatedAtRe) || plainText.match(defaultUpdatedAtRe);
   const officialUpdatedAt = updatedAtMatch ? updatedAtMatch[1] : null;
 
   return { progressPct, totalVotesCast, officialUpdatedAt };
+}
+
+// ---------------------------------------------------------------------------
+// 誤報ガード（異常値ブレーキ）
+// ---------------------------------------------------------------------------
+
+function validateExtractionSanity(candidates, meta = {}, electionCfg = {}, prevReport = null) {
+  const reasons = [];
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    return { ok: false, reasons: ['候補者データが0件です'] };
+  }
+
+  const countedVotes = candidates.reduce((sum, c) => sum + c.votes, 0);
+  const progressPct = meta.progressPct ?? null;
+  const totalVotesCast = meta.totalVotesCast ?? null;
+
+  if (countedVotes === 0 && progressPct !== null && progressPct > 0) {
+    reasons.push(`開票率${progressPct}%ですが全候補の得票が0です`);
+  }
+
+  if (candidates.length >= 3) {
+    const sortedAsc = candidates.map((c) => c.votes).sort((a, b) => a - b);
+    if (sortedAsc.every((v, i) => v === i + 1)) {
+      reasons.push(`得票数が連番(1〜${candidates.length})のため、順位列・届出番号列の誤読の可能性`);
+    }
+  }
+
+  const watchList = electionCfg.watch_candidates || [];
+  if (watchList.length > 0) {
+    const anyWatched = watchList.some((w) => candidates.some((c) => matchWatchCandidate(c.name, w)));
+    if (!anyWatched) {
+      reasons.push('注目候補が1名も見つかりません（別選挙や無関係な表を誤読した可能性）');
+    }
+  }
+
+  if (electionCfg.seats && candidates.length < electionCfg.seats) {
+    reasons.push(`抽出候補者数(${candidates.length}名)が定数(${electionCfg.seats}名)を下回っています`);
+  } else if (electionCfg.total_candidates >= 4 && candidates.length < Math.floor(electionCfg.total_candidates * 0.5)) {
+    reasons.push(
+      `抽出候補者数(${candidates.length}名)が登録立候補者数(${electionCfg.total_candidates}名)の半分未満です`
+    );
+  }
+
+  if (totalVotesCast && totalVotesCast >= 200 && progressPct !== null && progressPct >= 50) {
+    if (countedVotes < totalVotesCast * (progressPct / 100) * 0.4) {
+      reasons.push(
+        `開票率${progressPct}%・投票総数${totalVotesCast.toLocaleString('en-US')}票に対して得票合計(${countedVotes.toLocaleString('en-US')}票)が極端に少ないです`
+      );
+    }
+  }
+  if (totalVotesCast && totalVotesCast >= 200 && countedVotes > totalVotesCast * 1.15) {
+    reasons.push(
+      `得票合計(${countedVotes.toLocaleString('en-US')}票)が投票総数(${totalVotesCast.toLocaleString('en-US')}票)を大きく超過しています`
+    );
+  }
+
+  if (candidates.length >= 3 && Math.abs(countedVotes - 100) <= 5 && candidates.some((c) => !Number.isInteger(c.votes))) {
+    reasons.push('得票合計が約100（小数あり）のため、得票率(%)列を誤読した可能性が高いです');
+  }
+  if (
+    progressPct !== null &&
+    progressPct >= 50 &&
+    countedVotes > 0 &&
+    countedVotes < candidates.length * 10 &&
+    (!totalVotesCast || totalVotesCast >= 300)
+  ) {
+    reasons.push(`開票率${progressPct}%に対して得票合計(${countedVotes})が極端に少ないため、番号列等を誤読した可能性が高いです`);
+  }
+
+  if (
+    prevReport &&
+    (prevReport.status === 'counting' || prevReport.status === 'final') &&
+    prevReport.counted_votes >= 100 &&
+    prevReport.election_date === electionCfg.election_date &&
+    countedVotes > 0 &&
+    countedVotes < prevReport.counted_votes * 0.5
+  ) {
+    reasons.push(
+      `前回得票合計(${prevReport.counted_votes.toLocaleString('en-US')}票)から大幅に減少(${countedVotes.toLocaleString('en-US')}票)しました`
+    );
+  }
+
+  return { ok: reasons.length === 0, reasons };
 }
 
 // ---------------------------------------------------------------------------
@@ -830,6 +1022,34 @@ function generateDemoData(config) {
 // メイン処理
 // ---------------------------------------------------------------------------
 
+function finalizeGeminiReport(electionCfg, gemData, fallback, prevReport, label) {
+  const progressPct = gemData.progressPct ?? fallback.progressPct ?? null;
+  const totalVotesCast = gemData.totalVotesCast ?? fallback.totalVotesCast ?? null;
+  const sanity = validateExtractionSanity(
+    gemData.candidates,
+    { progressPct, totalVotesCast },
+    electionCfg,
+    prevReport
+  );
+  if (!sanity.ok) {
+    throw new Error(`異常値検知により誤報をブロックしました（${label}）: ${sanity.reasons.join(' / ')}`);
+  }
+  const status = gemData.isFinal || progressPct === 100 ? 'final' : 'counting';
+  console.log(
+    `[${electionCfg.id}] ${label}成功: ${gemData.candidates.length}名 / 開票率=${progressPct ?? '不明'}%`
+  );
+  return buildElectionReport(electionCfg, {
+    candidates: gemData.candidates,
+    progressPct,
+    totalVotesCast,
+    officialRemainingVotes: gemData.officialRemainingVotes,
+    officialUpdatedAt: gemData.officialUpdatedAt || fallback.officialUpdatedAt,
+    sourceUrl: fallback.sourceUrl,
+    sourceHash: fallback.sourceHash,
+    status,
+  });
+}
+
 async function collectSingleElection(electionCfg, prevReport, options = {}) {
   const { force = false } = options;
   let targetUrl = electionCfg.results_url;
@@ -887,7 +1107,7 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
     const candidates = parseCandidatesFromTables(tables, electionCfg.parser);
     const meta = parseMetadataFromHtml(fetched.html, electionCfg.parser);
 
-    // 4. HTMLテーブルが空なら、ページ内の最新「開票速報PDF」を探して解析（Gemini API無料枠フォールバック）
+    // 4. HTMLテーブルが空なら、ページ内の最新「開票速報PDF」または非テーブルHTMLをGemini解析
     if (candidates.length === 0) {
       const pdfLink = discoverLatestPdfLink(
         fetched.html,
@@ -909,20 +1129,44 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
 
         const pdfData = await parsePdfWithGemini(pdf.buf, electionCfg);
         if (pdfData.candidates.length > 0) {
-          const pdfStatus = pdfData.isFinal || pdfData.progressPct === 100 ? 'final' : 'counting';
-          console.log(
-            `[${electionCfg.id}] PDF解析成功: ${pdfData.candidates.length}名 / 開票率=${pdfData.progressPct ?? '不明'}%`
+          return finalizeGeminiReport(
+            electionCfg,
+            pdfData,
+            {
+              officialUpdatedAt: pdfLink.text,
+              sourceUrl: pdf.finalUrl,
+              sourceHash: pdf.hash,
+            },
+            prevReport,
+            'PDF解析'
           );
-          return buildElectionReport(electionCfg, {
-            candidates: pdfData.candidates,
-            progressPct: pdfData.progressPct,
-            totalVotesCast: pdfData.totalVotesCast,
-            officialRemainingVotes: pdfData.officialRemainingVotes,
-            officialUpdatedAt: pdfData.officialUpdatedAt || pdfLink.text,
-            sourceUrl: pdf.finalUrl,
-            sourceHash: pdf.hash,
-            status: pdfStatus,
-          });
+        }
+      } else {
+        if (!force && prevReport && prevReport.source_hash === fetched.hash && prevReport.status === 'pre_count') {
+          console.log(`[${electionCfg.id}] 変更なし・開票前（スキップ）`);
+          return {
+            ...prevReport,
+            fetched_at: new Date().toISOString(),
+          };
+        }
+        if (process.env.GEMINI_API_KEY && hasHtmlCountingSignals(fetched.html, electionCfg)) {
+          console.log(`[${electionCfg.id}] 非テーブルHTMLの開票速報を検知 -> Gemini HTML解析を実行`);
+          const gemData = await parseHtmlWithGemini(fetched.html, electionCfg, 'HTMLテーブル未検出');
+          if (gemData.candidates.length > 0) {
+            return finalizeGeminiReport(
+              electionCfg,
+              gemData,
+              {
+                progressPct: meta.progressPct,
+                totalVotesCast: meta.totalVotesCast,
+                officialUpdatedAt: meta.officialUpdatedAt,
+                sourceUrl: fetched.finalUrl,
+                sourceHash: fetched.hash,
+              },
+              prevReport,
+              'Gemini HTML解析'
+            );
+          }
         }
       }
 
@@ -934,6 +1178,47 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
         sourceUrl: fetched.finalUrl,
         sourceHash: fetched.hash,
       });
+    }
+
+    // 5. HTMLテーブルが取得できた場合：0票待機判定 ＋ 誤報ガード ＋ 異常時のGeminiフォールバック
+    const countedVotes = candidates.reduce((sum, c) => sum + c.votes, 0);
+    if (countedVotes === 0 && (meta.progressPct === null || meta.progressPct === 0)) {
+      return buildElectionReport(electionCfg, {
+        status: 'pre_count',
+        progressPct: 0,
+        totalVotesCast: meta.totalVotesCast,
+        officialUpdatedAt: meta.officialUpdatedAt || '開票開始前（0票表示）',
+        sourceUrl: fetched.finalUrl,
+        sourceHash: fetched.hash,
+      });
+    }
+
+    const sanity = validateExtractionSanity(candidates, meta, electionCfg, prevReport);
+    if (!sanity.ok) {
+      console.warn(`[${electionCfg.id}] HTML表の異常値を検知 (${sanity.reasons.join(' / ')})`);
+      if (process.env.GEMINI_API_KEY) {
+        console.log(`[${electionCfg.id}] Gemini HTMLフォールバックを実行します`);
+        const gemData = await parseHtmlWithGemini(fetched.html, electionCfg, sanity.reasons.join('; '));
+        if (gemData.candidates.length > 0) {
+          return finalizeGeminiReport(
+            electionCfg,
+            gemData,
+            {
+              progressPct: meta.progressPct,
+              totalVotesCast: meta.totalVotesCast,
+              officialUpdatedAt: meta.officialUpdatedAt,
+              sourceUrl: fetched.finalUrl,
+              sourceHash: fetched.hash,
+            },
+            prevReport,
+            'Gemini HTMLフォールバック'
+          );
+        }
+        throw new Error(
+          `異常値検知により誤報をブロックしました（Gemini再解析で候補抽出0名）: ${sanity.reasons.join(' / ')}`
+        );
+      }
+      throw new Error(`異常値検知により誤報をブロックしました: ${sanity.reasons.join(' / ')}`);
     }
 
     const status = meta.progressPct === 100 ? 'final' : 'counting';
@@ -1017,7 +1302,24 @@ async function main() {
   console.log(`集計データを出力しました: ${OUTPUT_PATH}`);
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+export {
+  discoverResultLink,
+  discoverLatestPdfLink,
+  extractTables,
+  parseCandidatesFromTables,
+  parseMetadataFromHtml,
+  validateExtractionSanity,
+  extractCompactHtmlForLlm,
+  hasHtmlCountingSignals,
+};
+
+const normalizeExecPath = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+const isMainModule =
+  Boolean(process.argv[1]) && normalizeExecPath(process.argv[1]) === normalizeExecPath(fileURLToPath(import.meta.url));
+
+if (isMainModule) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
