@@ -6,6 +6,10 @@
  * - 「投開票日の 20:00〜翌2:59」かつ「まだ確定(final)していない選挙があるとき」だけ GitHub Actions を起動します。
  * - 選挙のない日（平日・週末問わず）や、全選挙区が確定した後は自動でスキップするため、
  *   トリガーを5分おきで付けっぱなしにしても無駄な実行が起きません（離島の平日投票日なども自動対応）。
+ * - 選管速報が更新されやすい正時・15分刻み（:00/:15/:30/:45）の直前〜1分後（:59/:00/:01 等）に
+ *   起動された場合は自動で :02/:17/:32/:47 付近まで待機してから実行する「ズレ補正」を搭載しています。
+ * - 気が向いたときに `setupAlignedTrigger()` をGASエディタから1回実行すると、
+ *   時計を見ずに「毎時 :02 / :07 / :12 ...」起点の5分おきトリガーへ自動で揃え直せます。
  * - 週次PR作成時にスマホのGmailへ即時通知を送る Webhook（doPost）も同梱しています。
  *
  * 【スクリプト プロパティ（プロジェクトの設定）】
@@ -52,8 +56,53 @@ function triggerElectionUpdate() {
     return;
   }
 
+  // 5. ズレ保険: 情報が出やすい15分刻み（:00/:15/:30/:45）の直前〜1分後（:59/:00/:01等）に
+  //    起動された場合は、:02/:17/:32/:47 まで待機してから GitHub Actions を起動する
+  const jstSec = Number(Utilities.formatDate(now, 'Asia/Tokyo', 's'));
+  const rem15 = jstMin % 15;
+  const minToTarget = (17 - rem15) % 15; // rem15が 14->3分, 0->2分, 1->1分
+  const waitSec = minToTarget >= 1 && minToTarget <= 3 ? minToTarget * 60 - jstSec : 0;
+  if (waitSec > 0) {
+    Logger.log(
+      '15分刻み更新待ちのため ' + waitSec + '秒待機して :02/:17/:32/:47 付近に起動します (現在 ' +
+        jstHour + ':' + jstMin + ':' + jstSec + ')'
+    );
+    Utilities.sleep(waitSec * 1000);
+  }
+
   Logger.log(targetDate + ' の開票対象を検知 → GitHub Actions を起動します');
   dispatchWorkflow(false);
+}
+
+/**
+ * 5分おきトリガーの起点を「毎時 :02 / :07 / :12 / :17 ...」へ自動で揃え直すセットアップ関数
+ * （GASエディタ上で関数選択から選んで1回「実行」すると、次の :02/:07 まで最大5分待機して登録します）
+ */
+function setupAlignedTrigger() {
+  const now = new Date();
+  const jstMin = Number(Utilities.formatDate(now, 'Asia/Tokyo', 'm'));
+  const jstSec = Number(Utilities.formatDate(now, 'Asia/Tokyo', 's'));
+
+  const secInto5Min = (jstMin % 5) * 60 + jstSec;
+  let waitSec = 125 - secInto5Min; // 5分周期の 2分05秒（:02:05, :07:05, ...）
+  if (waitSec < 0) {
+    waitSec += 300;
+  }
+  if (waitSec > 0) {
+    Logger.log('次の :02 / :07 タイミングまで ' + waitSec + '秒待機してからトリガーを登録します...');
+    Utilities.sleep(Math.min(waitSec, 299) * 1000);
+  }
+
+  const triggers = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'triggerElectionUpdate') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+
+  ScriptApp.newTrigger('triggerElectionUpdate').timeBased().everyMinutes(5).create();
+  const registeredTime = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'HH:mm:ss');
+  Logger.log('triggerElectionUpdate の5分おきトリガーを再登録しました (JST ' + registeredTime + ')');
 }
 
 /**
