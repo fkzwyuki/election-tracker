@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-15T00:45:35.761Z",
+  "generated_at": "2026-12-17T00:54:36.096Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -9,7 +9,7 @@
     {
       "id": "2026-12-local",
       "name": "2026年12月 地方自治体選挙",
-      "description": "茨城県議選・笠間市議選・宝達志水町議選など"
+      "description": "かすみがうら市議選・八千代市議選・茨城県議選など"
     },
     {
       "id": "2026-11-local",
@@ -28,6 +28,84 @@
     }
   ],
   "elections": [
+    {
+      "id": "2026-12-20-ibaraki-kasumigaura-city",
+      "event_id": "2026-12-local",
+      "prefecture": "茨城県",
+      "municipality": "かすみがうら市",
+      "name": "かすみがうら市議会議員一般選挙",
+      "election_date": "2026-12-20",
+      "seats": 16,
+      "total_candidates": 21,
+      "portal_url": "https://www.city.kasumigaura.lg.jp/page/page020560.html",
+      "source_url": "https://www.city.kasumigaura.lg.jp/page/page020583.html",
+      "source_hash": "df489110b453d7f4505b7991947985ee9fcf4b4e03be862b5008e10e594986a7",
+      "status": "pre_count",
+      "error_message": null,
+      "official_updated_at": "10時00分",
+      "fetched_at": "2026-12-17T00:54:35.319Z",
+      "progress_pct": 0,
+      "counted_votes": 0,
+      "total_votes_cast": null,
+      "remaining_votes_estimate": null,
+      "remaining_basis": null,
+      "seat_cutoff_votes": null,
+      "runner_up_votes": null,
+      "watched_summaries": [
+        {
+          "name": "櫻井 健一",
+          "status_tag": "公認・現職",
+          "found": false,
+          "rank": null,
+          "votes": null,
+          "zone": "unknown",
+          "diff_from_cutoff": null,
+          "votes_needed_to_lose": null,
+          "cutoff_label": null,
+          "surrounding": []
+        }
+      ],
+      "notes": "2026/12/20 投開票（7:00〜18:00投票）。速報ページ上の表記は「桜井 けんいち」。同姓候補3名のためフルネーム一致のみ設定。"
+    },
+    {
+      "id": "2026-12-20-chiba-yachiyo-city",
+      "event_id": "2026-12-local",
+      "prefecture": "千葉県",
+      "municipality": "八千代市",
+      "name": "八千代市議会議員一般選挙",
+      "election_date": "2026-12-20",
+      "seats": 28,
+      "total_candidates": 41,
+      "portal_url": "https://www.city.yachiyo.lg.jp/soshiki/53/",
+      "source_url": "https://www.city.yachiyo.lg.jp/soshiki/53/",
+      "source_hash": null,
+      "status": "pre_count",
+      "error_message": null,
+      "official_updated_at": "開票速報ページ未公開",
+      "fetched_at": "2026-12-17T00:54:36.096Z",
+      "progress_pct": 0,
+      "counted_votes": 0,
+      "total_votes_cast": null,
+      "remaining_votes_estimate": null,
+      "remaining_basis": null,
+      "seat_cutoff_votes": null,
+      "runner_up_votes": null,
+      "watched_summaries": [
+        {
+          "name": "飛知和 真理子",
+          "status_tag": "公認・現職",
+          "found": false,
+          "rank": null,
+          "votes": null,
+          "zone": "unknown",
+          "diff_from_cutoff": null,
+          "votes_needed_to_lose": null,
+          "cutoff_label": null,
+          "surrounding": []
+        }
+      ],
+      "notes": "2026/12/20 投開票（7:00〜20:00投票・21:00開票開始）。届出表記は「ひちわ 真理子」。例年どおり当日PDF公開型（開票結果見出し配下）を想定。"
+    },
     {
       "id": "2026-12-13-ibaraki-pref-takahagi-kitaibaraki",
       "event_id": "2026-12-local",
