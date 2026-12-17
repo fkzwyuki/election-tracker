@@ -1099,6 +1099,19 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
   let targetUrl = electionCfg.results_url;
 
   try {
+    const todayJst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date());
+    if (
+      !force &&
+      prevReport &&
+      prevReport.status === 'final' &&
+      prevReport.progress_pct === 100 &&
+      prevReport.election_date &&
+      prevReport.election_date < todayJst
+    ) {
+      console.log(`[${electionCfg.id}] 過去の確定済み選挙のため再取得をスキップ`);
+      return prevReport;
+    }
+
     // 1. results_url 未設定なら入口ページから最新速報リンクを自動探索
     if (!targetUrl && electionCfg.portal_url) {
       const portal = await fetchHtml(electionCfg.portal_url, electionCfg.parser?.encoding);
