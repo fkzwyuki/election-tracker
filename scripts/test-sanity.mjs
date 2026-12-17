@@ -5,7 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  discoverResultLink,
+  discoverLatestPdfLink,
   extractTables,
+  hasCandidateTableHeader,
   parseCandidatesFromTables,
   parseMetadataFromHtml,
   validateExtractionSanity,
@@ -23,8 +26,13 @@ const kasamaCfg = byId.get('2026-12-13-ibaraki-kasama-city');
 const takahagiCfg = byId.get('2026-12-13-ibaraki-pref-takahagi-kitaibaraki');
 const hodatsuCfg = byId.get('2026-12-13-ishikawa-hodatsushimizu-town');
 const tottoriCfg = byId.get('2026-11-22-tottori-city');
+const kasumigauraCfg = byId.get('2026-12-20-ibaraki-kasumigaura-city');
+const yachiyoCfg = byId.get('2026-12-20-chiba-yachiyo-city');
 
-assert.ok(hitachinakaCfg && kasamaCfg && takahagiCfg && hodatsuCfg && tottoriCfg, '設定ファイルに対象選挙が存在すること');
+assert.ok(
+  hitachinakaCfg && kasamaCfg && takahagiCfg && hodatsuCfg && tottoriCfg && kasumigauraCfg && yachiyoCfg,
+  '設定ファイルに対象選挙が存在すること'
+);
 
 let passed = 0;
 function test(name, fn) {
@@ -283,6 +291,157 @@ test('extractCompactHtmlForLlm and hasHtmlCountingSignals behave accurately', ()
     </body></html>
   `;
   assert.equal(hasHtmlCountingSignals(preCountHtml, hitachinakaCfg), false);
+});
+
+// 9. かすみがうら市: 開票前の空「票」テーブル判定（Gemini不要待機）
+test('Kasumigaura pre-count empty table is detected as waiting table without counting candidates', () => {
+  const preHtml = `
+    <html><body>
+      <h2>開票中間（ 時 分現在）</h2>
+      <table>
+        <tr><td>候補者氏名（届出順）</td><td>届出政党</td><td>得票数</td></tr>
+        <tr><td>こざの 定信</td><td>無所属</td><td>票</td></tr>
+        <tr><td>桜井 しげゆき</td><td>無所属</td><td>票</td></tr>
+        <tr><td>桜井 けんいち</td><td>国民民主党</td><td>票</td></tr>
+        <tr><td>さくらい 孝行</td><td>無所属</td><td>票</td></tr>
+      </table>
+      <h2>開票結果（確定時刻 時 分）</h2>
+      <table>
+        <tr><td>候補者氏名（届出順）</td><td>届出政党</td><td>得票数</td></tr>
+        <tr><td>桜井 けんいち</td><td>国民民主党</td><td>票</td></tr>
+      </table>
+    </body></html>
+  `;
+  const tables = extractTables(preHtml);
+  const candidates = parseCandidatesFromTables(tables, kasumigauraCfg.parser);
+  const meta = parseMetadataFromHtml(preHtml, kasumigauraCfg.parser);
+  assert.equal(candidates.length, 0);
+  assert.equal(hasCandidateTableHeader(tables, kasumigauraCfg.parser), true);
+  assert.equal(meta.isFinal, false);
+});
+
+// 10. かすみがうら市: 2テーブル同数時は合計票が多い「開票結果」を優先＆同姓3名誤マッチ防止
+test('Kasumigaura prefers 2nd final table over intermediate table and distinguishes 3 Sakurais', () => {
+  const names = [
+    'こざの 定信',
+    '桜井 しげゆき',
+    '小倉 ひろし',
+    '桜井 けんいち',
+    ...Array.from({ length: 16 }, (_, i) => `候補${i + 5}`),
+    'さくらい 孝行',
+  ];
+  const makeRows = (baseVote, sakuraiKenichiVote) =>
+    names
+      .map((n, i) => `<tr><td>${n}</td><td>党</td><td>${i === 3 ? sakuraiKenichiVote : baseVote + i}票</td></tr>`)
+      .join('');
+
+  const finalHtml = `
+    <html><body>
+      <h2>開票中間（21時30分現在）</h2>
+      <table>
+        <tr><td>候補者氏名（届出順）</td><td>届出政党</td><td>得票数</td></tr>
+        ${makeRows(300, 500)}
+      </table>
+      <h2>開票結果（確定時刻 22時15分）</h2>
+      <table>
+        <tr><td>候補者氏名（届出順）</td><td>届出政党</td><td>得票数</td></tr>
+        ${makeRows(800, 1450)}
+      </table>
+    </body></html>
+  `;
+  const tables = extractTables(finalHtml);
+  const candidates = parseCandidatesFromTables(tables, kasumigauraCfg.parser);
+  const meta = parseMetadataFromHtml(finalHtml, kasumigauraCfg.parser);
+  const sanity = validateExtractionSanity(candidates, { ...meta, progressPct: 100 }, kasumigauraCfg);
+
+  assert.equal(candidates.length, 21);
+  assert.equal(candidates[3].name, '桜井 けんいち');
+  assert.equal(candidates[3].votes, 1450);
+  assert.equal(meta.officialUpdatedAt, '22時15分');
+  assert.equal(meta.isFinal, true);
+  assert.equal(sanity.ok, true, sanity.reasons.join(' / '));
+
+  // 同姓の別候補（桜井 しげゆき / さくらい 孝行）だけでは注目候補マッチにならないこと
+  const wrongSakuraiSanity = validateExtractionSanity(
+    [{ name: '桜井 しげゆき', votes: 1200 }, { name: 'さくらい 孝行', votes: 1100 }],
+    { progressPct: 100 },
+    kasumigauraCfg
+  );
+  assert.equal(wrongSakuraiSanity.ok, false);
+  assert.match(wrongSakuraiSanity.reasons.join('\n'), /注目候補/);
+});
+
+// 11. 八千代市: ポータルから過去選挙や投票日ページを誤選択せず当日開票結果だけ拾う
+test('Yachiyo portal link discovery ignores past elections and voting info pages', () => {
+  const portalBefore = `
+    <html><body>
+      <a href="/soshiki/53/86694.html">12月20日（日曜日）は八千代市議会議員選挙の投票日</a>
+      <a href="/soshiki/53/87275.html">八千代市議会議員選挙の立候補者に関係する書類</a>
+      <a href="/soshiki/53/75237.html">令和8年2月8日執行 衆議院議員総選挙 投・開票結果</a>
+      <a href="/soshiki/53/64836.html">令和7年5月18日執行 八千代市長選挙 投・開票結果</a>
+      <a href="/soshiki/53/4421.html">八千代市議会議員選挙の結果</a>
+    </body></html>
+  `;
+  const foundBefore = discoverResultLink(
+    portalBefore,
+    'https://www.city.yachiyo.lg.jp/soshiki/53/',
+    yachiyoCfg.discover_link_keywords,
+    yachiyoCfg.exclude_link_keywords
+  );
+  assert.equal(foundBefore, null);
+
+  const portalLive = `
+    <html><body>
+      <a href="/soshiki/53/99999.html">令和8年12月20日執行 八千代市議会議員一般選挙 投・開票結果</a>
+      ${portalBefore}
+    </body></html>
+  `;
+  const foundLive = discoverResultLink(
+    portalLive,
+    'https://www.city.yachiyo.lg.jp/soshiki/53/',
+    yachiyoCfg.discover_link_keywords,
+    yachiyoCfg.exclude_link_keywords
+  );
+  assert.equal(foundLive?.url, 'https://www.city.yachiyo.lg.jp/soshiki/53/99999.html');
+});
+
+// 12. 八千代市: <h2>開票結果</h2>配下の時刻・確定PDFを優先し、投票状況PDFを除外
+test('Yachiyo PDF discovery reads heading context and excludes turnout PDFs', () => {
+  const yachiyoResultHtml = `
+    <html><body>
+      <h2>開票結果（八千代市）</h2>
+      <ul>
+        <li><a href="/uploaded/attachment/52001.pdf">22時現在 [PDFファイル／381KB]</a></li>
+        <li><a href="/uploaded/attachment/52002.pdf">22時42分確定（届出順） [PDFファイル／679KB]</a></li>
+      </ul>
+      <h2>投票状況（八千代市）</h2>
+      <ul>
+        <li><a href="/uploaded/attachment/51999.pdf">20時現在 [PDFファイル／167KB]</a></li>
+      </ul>
+    </body></html>
+  `;
+  const pdfHit = discoverLatestPdfLink(
+    yachiyoResultHtml,
+    'https://www.city.yachiyo.lg.jp/soshiki/53/99999.html',
+    yachiyoCfg.pdf_link_keywords
+  );
+  assert.equal(pdfHit?.url, 'https://www.city.yachiyo.lg.jp/uploaded/attachment/52002.pdf');
+
+  // 投票状況PDFしか無い状態では null を返すこと
+  const turnoutOnlyPdfs = `
+    <html><body>
+      <h2>投票状況（八千代市）</h2>
+      <ul>
+        <li><a href="/uploaded/attachment/51999.pdf">20時現在 [PDFファイル／167KB]</a></li>
+      </ul>
+    </body></html>
+  `;
+  const noCountingPdf = discoverLatestPdfLink(
+    turnoutOnlyPdfs,
+    'https://www.city.yachiyo.lg.jp/soshiki/53/99999.html',
+    yachiyoCfg.pdf_link_keywords
+  );
+  assert.equal(noCountingPdf, null);
 });
 
 console.log(`\n全 ${passed} 件のオフライン検証テストに合格しました。`);

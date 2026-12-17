@@ -120,7 +120,7 @@ async function fetchHtml(url, encodingHint = 'auto') {
 // 入口ページから最新の速報URLを自動探索
 // ---------------------------------------------------------------------------
 
-function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結果']) {
+function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結果'], excludeKeywords = []) {
   const linkRegex = /<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   const candidates = [];
   let m;
@@ -129,7 +129,10 @@ function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結�
     const text = stripTags(m[2]);
     if (!href || href.startsWith('#') || href.startsWith('javascript:')) continue;
     if (text.includes('過去')) continue;
-    if (/投票速報|投票結果|投票状況|期日前|選挙公報|立候補/.test(text) && !/開票/.test(text)) continue;
+    if (excludeKeywords.some((kw) => kw && text.includes(kw))) continue;
+    if (/投票速報|投票結果|投票状況|投票日|期日前|選挙公報|立候補|説明会|結果の推移|関係する書類/.test(text) && !/開票/.test(text)) {
+      continue;
+    }
 
     let score = 0;
     for (const kw of keywords) {
@@ -173,6 +176,12 @@ function extractTimeSortKey(text) {
 }
 
 function discoverLatestPdfLink(html, baseUrl, keywords = ['開票速報', '開票結果']) {
+  const headings = [...html.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi)].map((hm) => ({
+    index: hm.index,
+    text: stripTags(hm[1]),
+  }));
+  const genericTimeKws = new Set(['現在', '確定', '最終']);
+
   const linkRegex = /<a\s+[^>]*href=["']([^"']+\.pdf(?:\?[^"']*)?)["'][^>]*>([\s\S]*?)<\/a>/gi;
   const hits = [];
   let m;
@@ -181,6 +190,18 @@ function discoverLatestPdfLink(html, baseUrl, keywords = ['開票速報', '開�
     order += 1;
     const href = m[1].trim();
     const text = stripTags(m[2]);
+
+    let nearestHeading = '';
+    for (let i = headings.length - 1; i >= 0; i--) {
+      if (headings[i].index < m.index) {
+        nearestHeading = headings[i].text;
+        break;
+      }
+    }
+    if (/投票者数|投票状況|投票速報|期日前|立候補|公報/.test(nearestHeading) && !/開票/.test(nearestHeading) && !/開票/.test(text)) {
+      continue;
+    }
+
     // 投票速報のみ・公報・立候補届出一覧などは除外
     if (/投票速報|選挙公報|立候補|宣誓書|閉鎖時刻|事務所/.test(text) && !/開票/.test(text)) {
       continue;
@@ -188,7 +209,14 @@ function discoverLatestPdfLink(html, baseUrl, keywords = ['開票速報', '開�
     if (/有効[・･]?無効|党派別|投票者数|投票内訳/.test(text) && !/候補者別/.test(text)) {
       continue;
     }
-    const matched = keywords.some((kw) => text.includes(kw) || href.toLowerCase().includes(kw.toLowerCase()));
+
+    const headingIsKaihyo = /開票/.test(nearestHeading);
+    const matchTarget = headingIsKaihyo ? `${nearestHeading} ${text}` : text;
+    const matched = keywords.some(
+      (kw) =>
+        (!genericTimeKws.has(kw) || headingIsKaihyo || /開票/.test(text)) &&
+        (matchTarget.includes(kw) || href.toLowerCase().includes(kw.toLowerCase()))
+    );
     if (!matched) continue;
 
     // 同一ブロック直前のテキスト（例: 茨城県選管の <p><a ...xlsx>22時00分現在...</a>、<a ...pdf>候補者別得票数...</a></p>）から時刻・確定を補完
@@ -559,41 +587,43 @@ function extractTables(html) {
   return tables;
 }
 
-function parseCandidatesFromTables(tables, parserCfg = {}) {
+function findCandidateHeader(rows, parserCfg = {}) {
   const nameHints = parserCfg.name_column_hint || ['候補者', '氏名', '立候補者'];
   const voteHints = parserCfg.votes_column_hint || ['得票', '票数', '計'];
+  const nonVoteColRe = /順位|得票順|得票率|割合|比率|番号/;
 
+  for (let i = 0; i < Math.min(3, rows.length); i++) {
+    const row = rows[i];
+    const nIdx = row.findIndex((c) => nameHints.some((h) => c.includes(h)));
+    let vIdx = row.findIndex(
+      (c, idx) => idx !== nIdx && !nonVoteColRe.test(c) && /得票数|票数/.test(c)
+    );
+    if (vIdx === -1) {
+      vIdx = row.findIndex(
+        (c, idx) => idx !== nIdx && !nonVoteColRe.test(c) && voteHints.some((h) => c.includes(h))
+      );
+    }
+    if (nIdx !== -1 && vIdx !== -1 && nIdx !== vIdx) {
+      return { headerIdx: i, nameCol: nIdx, voteCol: vIdx };
+    }
+  }
+  return null;
+}
+
+function hasCandidateTableHeader(tables, parserCfg = {}) {
+  return tables.some((rows) => rows.length >= 2 && findCandidateHeader(rows, parserCfg) !== null);
+}
+
+function parseCandidatesFromTables(tables, parserCfg = {}) {
   let bestCandidates = [];
+  let bestTotalVotes = -1;
 
   for (const rows of tables) {
     if (rows.length < 3) continue;
 
-    // ヘッダー行を探す（先頭3行以内）
-    let headerIdx = -1;
-    let nameCol = -1;
-    let voteCol = -1;
-
-    for (let i = 0; i < Math.min(3, rows.length); i++) {
-      const row = rows[i];
-      const nIdx = row.findIndex((c) => nameHints.some((h) => c.includes(h)));
-      const nonVoteColRe = /順位|得票順|得票率|割合|比率|番号/;
-      let vIdx = row.findIndex(
-        (c, idx) => idx !== nIdx && !nonVoteColRe.test(c) && /得票数|票数/.test(c)
-      );
-      if (vIdx === -1) {
-        vIdx = row.findIndex(
-          (c, idx) => idx !== nIdx && !nonVoteColRe.test(c) && voteHints.some((h) => c.includes(h))
-        );
-      }
-      if (nIdx !== -1 && vIdx !== -1 && nIdx !== vIdx) {
-        headerIdx = i;
-        nameCol = nIdx;
-        voteCol = vIdx;
-        break;
-      }
-    }
-
-    if (headerIdx === -1) continue;
+    const header = findCandidateHeader(rows, parserCfg);
+    if (!header) continue;
+    const { headerIdx, nameCol, voteCol } = header;
 
     const extracted = [];
     for (let i = headerIdx + 1; i < rows.length; i++) {
@@ -610,8 +640,13 @@ function parseCandidatesFromTables(tables, parserCfg = {}) {
       extracted.push({ name: rawName, votes });
     }
 
-    if (extracted.length > bestCandidates.length) {
+    const tableTotalVotes = extracted.reduce((sum, c) => sum + c.votes, 0);
+    if (
+      extracted.length > bestCandidates.length ||
+      (extracted.length > 0 && extracted.length === bestCandidates.length && tableTotalVotes >= bestTotalVotes)
+    ) {
       bestCandidates = extracted;
+      bestTotalVotes = tableTotalVotes;
     }
   }
 
@@ -634,14 +669,23 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
   const totalVotesMatch = plainText.match(cfgTotalVotesRe) || plainText.match(defaultTotalVotesRe);
   const totalVotesCast = totalVotesMatch ? parseNumber(totalVotesMatch[1]) : null;
 
+  const finalTimeMatch = plainText.match(/確定時刻[：:\s]*([0-9]{1,2}時[0-9]{1,2}分)/);
+  const kaihyoIdx = plainText.indexOf('開票状況') !== -1 ? plainText.indexOf('開票状況') : plainText.indexOf('開票');
+  const kaihyoSlice = kaihyoIdx !== -1 ? plainText.slice(kaihyoIdx) : plainText;
   const defaultUpdatedAtRe = /((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\s*(?:現在|確定)/;
   const cfgUpdatedAtRe = parserCfg.updated_at_regex
     ? new RegExp(parserCfg.updated_at_regex)
     : defaultUpdatedAtRe;
-  const updatedAtMatch = plainText.match(cfgUpdatedAtRe) || plainText.match(defaultUpdatedAtRe);
-  const officialUpdatedAt = updatedAtMatch ? updatedAtMatch[1] : null;
+  const updatedAtMatch =
+    finalTimeMatch ||
+    kaihyoSlice.match(cfgUpdatedAtRe) ||
+    kaihyoSlice.match(defaultUpdatedAtRe) ||
+    plainText.match(cfgUpdatedAtRe) ||
+    plainText.match(defaultUpdatedAtRe);
+  const officialUpdatedAt = updatedAtMatch ? updatedAtMatch[1] || updatedAtMatch[2] || null : null;
+  const isFinal = Boolean(finalTimeMatch);
 
-  return { progressPct, totalVotesCast, officialUpdatedAt };
+  return { progressPct, totalVotesCast, officialUpdatedAt, isFinal };
 }
 
 // ---------------------------------------------------------------------------
@@ -1061,7 +1105,8 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
       const discovered = discoverResultLink(
         portal.html,
         portal.finalUrl,
-        electionCfg.discover_link_keywords
+        electionCfg.discover_link_keywords,
+        electionCfg.exclude_link_keywords || []
       );
       if (discovered) {
         targetUrl = discovered.url;
@@ -1149,7 +1194,11 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
             fetched_at: new Date().toISOString(),
           };
         }
-        if (process.env.GEMINI_API_KEY && hasHtmlCountingSignals(fetched.html, electionCfg)) {
+        if (
+          process.env.GEMINI_API_KEY &&
+          !hasCandidateTableHeader(tables, electionCfg.parser) &&
+          hasHtmlCountingSignals(fetched.html, electionCfg)
+        ) {
           console.log(`[${electionCfg.id}] 非テーブルHTMLの開票速報を検知 -> Gemini HTML解析を実行`);
           const gemData = await parseHtmlWithGemini(fetched.html, electionCfg, 'HTMLテーブル未検出');
           if (gemData.candidates.length > 0) {
@@ -1221,14 +1270,15 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
       throw new Error(`異常値検知により誤報をブロックしました: ${sanity.reasons.join(' / ')}`);
     }
 
-    const status = meta.progressPct === 100 ? 'final' : 'counting';
+    const effectiveProgressPct = meta.isFinal ? meta.progressPct ?? 100 : meta.progressPct;
+    const status = meta.isFinal || effectiveProgressPct === 100 ? 'final' : 'counting';
     console.log(
-      `[${electionCfg.id}] 取得成功: ${candidates.length}名 / 開票率=${meta.progressPct ?? '不明'}%`
+      `[${electionCfg.id}] 取得成功: ${candidates.length}名 / 開票率=${effectiveProgressPct ?? '不明'}%`
     );
 
     return buildElectionReport(electionCfg, {
       candidates,
-      progressPct: meta.progressPct,
+      progressPct: effectiveProgressPct,
       totalVotesCast: meta.totalVotesCast,
       officialUpdatedAt: meta.officialUpdatedAt,
       sourceUrl: fetched.finalUrl,
@@ -1306,6 +1356,7 @@ export {
   discoverResultLink,
   discoverLatestPdfLink,
   extractTables,
+  hasCandidateTableHeader,
   parseCandidatesFromTables,
   parseMetadataFromHtml,
   validateExtractionSanity,

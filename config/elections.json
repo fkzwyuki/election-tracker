@@ -7,7 +7,7 @@
     {
       "id": "2026-12-local",
       "name": "2026年12月 地方自治体選挙",
-      "description": "茨城県議選・笠間市議選・宝達志水町議選など"
+      "description": "かすみがうら市議選・八千代市議選・茨城県議選など"
     },
     {
       "id": "2026-11-local",
@@ -27,9 +27,74 @@
   ],
   "elections": [
     {
-      "id": "2026-12-13-ibaraki-pref-takahagi-kitaibaraki",
+      "id": "2026-12-20-ibaraki-kasumigaura-city",
       "event_id": "2026-12-local",
       "active": true,
+      "prefecture": "茨城県",
+      "municipality": "かすみがうら市",
+      "name": "かすみがうら市議会議員一般選挙",
+      "election_date": "2026-12-20",
+      "seats": 16,
+      "total_candidates": 21,
+      "portal_url": "https://www.city.kasumigaura.lg.jp/page/page020560.html",
+      "results_url": "https://www.city.kasumigaura.lg.jp/page/page020583.html",
+      "discover_link_keywords": ["投開票速報", "開票速報", "開票結果", "開票"],
+      "pdf_link_keywords": ["開票速報", "開票結果", "開票"],
+      "watch_candidates": [
+        {
+          "name": "櫻井 健一",
+          "aliases": ["桜井 けんいち", "桜井けんいち", "櫻井健一", "桜井健一", "櫻井けんいち", "さくらいけんいち"],
+          "status_tag": "公認・現職"
+        }
+      ],
+      "parser": {
+        "type": "auto_html_table",
+        "encoding": "auto",
+        "name_column_hint": ["候補者", "氏名", "立候補者"],
+        "votes_column_hint": ["得票", "票数", "計"],
+        "progress_regex": "開票率[：:\\s]*([0-9]+(?:\\.[0-9]+)?)\\s*[%％]",
+        "total_votes_cast_regex": "(?:投票者総数|投票総数|投票者数|有効投票)[：:\\s]*([0-9,]+)",
+        "updated_at_regex": "((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*(?:現在|確定)|確定時刻[：:\\s]*([0-9]{1,2}時[0-9]{1,2}分)"
+      },
+      "notes": "2026/12/20 投開票（7:00〜18:00投票）。速報ページ上の表記は「桜井 けんいち」。同姓候補3名のためフルネーム一致のみ設定。"
+    },
+    {
+      "id": "2026-12-20-chiba-yachiyo-city",
+      "event_id": "2026-12-local",
+      "active": true,
+      "prefecture": "千葉県",
+      "municipality": "八千代市",
+      "name": "八千代市議会議員一般選挙",
+      "election_date": "2026-12-20",
+      "seats": 28,
+      "total_candidates": 41,
+      "portal_url": "https://www.city.yachiyo.lg.jp/soshiki/53/",
+      "results_url": "",
+      "discover_link_keywords": ["八千代市議", "投・開票結果", "開票結果", "開票速報", "開票"],
+      "exclude_link_keywords": ["衆議院", "参議院", "知事", "市長", "県議", "選挙の結果", "推移", "説明会", "関係する書類", "要件", "必要なもの", "投票日", "令和4年", "令和7年"],
+      "pdf_link_keywords": ["開票速報", "開票結果", "開票", "届出順", "得票順", "確定", "現在"],
+      "watch_candidates": [
+        {
+          "name": "飛知和 真理子",
+          "aliases": ["ひちわ 真理子", "ひちわ真理子", "飛知和真理子", "ひちわまりこ", "ひちわ", "飛知和"],
+          "status_tag": "公認・現職"
+        }
+      ],
+      "parser": {
+        "type": "auto_html_table",
+        "encoding": "auto",
+        "name_column_hint": ["候補者", "氏名", "立候補者"],
+        "votes_column_hint": ["得票", "票数", "計"],
+        "progress_regex": "開票率[：:\\s]*([0-9]+(?:\\.[0-9]+)?)\\s*[%％]",
+        "total_votes_cast_regex": "(?:投票者総数|投票総数|投票者数|有効投票)[：:\\s]*([0-9,]+)",
+        "updated_at_regex": "((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\\s*(?:現在|確定)"
+      },
+      "notes": "2026/12/20 投開票（7:00〜20:00投票・21:00開票開始）。届出表記は「ひちわ 真理子」。例年どおり当日PDF公開型（開票結果見出し配下）を想定。"
+    },
+    {
+      "id": "2026-12-13-ibaraki-pref-takahagi-kitaibaraki",
+      "event_id": "2026-12-local",
+      "active": false,
       "prefecture": "茨城県",
       "municipality": "高萩市・北茨城市",
       "name": "茨城県議会議員一般選挙（高萩市・北茨城市）",
@@ -62,7 +127,7 @@
     {
       "id": "2026-12-13-ibaraki-pref-hitachinaka",
       "event_id": "2026-12-local",
-      "active": true,
+      "active": false,
       "prefecture": "茨城県",
       "municipality": "ひたちなか市",
       "name": "茨城県議会議員一般選挙（ひたちなか市）",
@@ -94,7 +159,7 @@
     {
       "id": "2026-12-13-ibaraki-pref-tsukuba",
       "event_id": "2026-12-local",
-      "active": true,
+      "active": false,
       "prefecture": "茨城県",
       "municipality": "つくば市",
       "name": "茨城県議会議員一般選挙（つくば市）",
@@ -126,7 +191,7 @@
     {
       "id": "2026-12-13-ibaraki-kasama-city",
       "event_id": "2026-12-local",
-      "active": true,
+      "active": false,
       "prefecture": "茨城県",
       "municipality": "笠間市",
       "name": "笠間市議会議員一般選挙",
@@ -158,7 +223,7 @@
     {
       "id": "2026-12-13-ishikawa-hodatsushimizu-town",
       "event_id": "2026-12-local",
-      "active": true,
+      "active": false,
       "prefecture": "石川県",
       "municipality": "宝達志水町",
       "name": "宝達志水町議会議員選挙",
