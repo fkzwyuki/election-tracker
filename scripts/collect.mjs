@@ -1094,6 +1094,14 @@ function finalizeGeminiReport(electionCfg, gemData, fallback, prevReport, label)
   });
 }
 
+function resolvePortalUrls(electionCfg = {}) {
+  const raw = [
+    ...(Array.isArray(electionCfg.portal_urls) ? electionCfg.portal_urls : []),
+    ...(electionCfg.portal_url ? [electionCfg.portal_url] : []),
+  ];
+  return raw.filter((u, idx, arr) => typeof u === 'string' && u.trim() && arr.indexOf(u) === idx);
+}
+
 async function collectSingleElection(electionCfg, prevReport, options = {}) {
   const { force = false } = options;
   let targetUrl = electionCfg.results_url;
@@ -1112,35 +1120,60 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
       return prevReport;
     }
 
-    // 1. results_url 未設定なら入口ページから最新速報リンクを自動探索
-    if (!targetUrl && electionCfg.portal_url) {
-      const portal = await fetchHtml(electionCfg.portal_url, electionCfg.parser?.encoding);
-      const discovered = discoverResultLink(
-        portal.html,
-        portal.finalUrl,
-        electionCfg.discover_link_keywords,
-        electionCfg.exclude_link_keywords || []
-      );
-      if (discovered) {
-        targetUrl = discovered.url;
-        console.log(`[${electionCfg.id}] 速報リンク検出: ${discovered.text} -> ${targetUrl}`);
-      } else {
-        const directPdf = discoverLatestPdfLink(
-          portal.html,
-          portal.finalUrl,
-          electionCfg.pdf_link_keywords || ['開票速報', '開票結果']
-        );
-        if (directPdf) {
-          targetUrl = portal.finalUrl;
-          console.log(`[${electionCfg.id}] ポータル直下のPDF検出: ${directPdf.text} -> ${directPdf.url}`);
-        } else {
+    // 1. results_url 未設定なら入口ページ群（portal_urls -> portal_url）から最新速報リンクを自動探索
+    const portalUrls = resolvePortalUrls(electionCfg);
+    if (!targetUrl && portalUrls.length > 0) {
+      let fallbackDirectPdf = null;
+      let fetchedAny = false;
+      let lastPortalErr = null;
+
+      for (const portalUrl of portalUrls) {
+        try {
+          const portal = await fetchHtml(portalUrl, electionCfg.parser?.encoding);
+          fetchedAny = true;
+          const discovered = discoverResultLink(
+            portal.html,
+            portal.finalUrl,
+            electionCfg.discover_link_keywords,
+            electionCfg.exclude_link_keywords || []
+          );
+          if (discovered) {
+            targetUrl = discovered.url;
+            console.log(`[${electionCfg.id}] 速報リンク検出 (${portalUrl}): ${discovered.text} -> ${targetUrl}`);
+            break;
+          }
+          if (!fallbackDirectPdf) {
+            const directPdf = discoverLatestPdfLink(
+              portal.html,
+              portal.finalUrl,
+              electionCfg.pdf_link_keywords || ['開票速報', '開票結果']
+            );
+            if (directPdf) {
+              fallbackDirectPdf = { portalUrl: portal.finalUrl, pdf: directPdf };
+            }
+          }
+        } catch (portalErr) {
+          lastPortalErr = portalErr;
+          console.warn(`[${electionCfg.id}] ポータル取得失敗 (${portalUrl}): ${portalErr.message}`);
+        }
+      }
+
+      if (!targetUrl) {
+        if (fallbackDirectPdf) {
+          targetUrl = fallbackDirectPdf.portalUrl;
+          console.log(
+            `[${electionCfg.id}] ポータル直下のPDF検出: ${fallbackDirectPdf.pdf.text} -> ${fallbackDirectPdf.pdf.url}`
+          );
+        } else if (fetchedAny) {
           // まだ速報リンクが出ていない（開票前）
           return buildElectionReport(electionCfg, {
             status: 'pre_count',
             progressPct: 0,
             officialUpdatedAt: '開票速報ページ未公開',
-            sourceUrl: electionCfg.portal_url,
+            sourceUrl: electionCfg.portal_url || portalUrls[0],
           });
+        } else {
+          throw lastPortalErr || new Error('ポータルページの取得に失敗しました');
         }
       }
     }
@@ -1366,6 +1399,7 @@ async function main() {
 }
 
 export {
+  resolvePortalUrls,
   discoverResultLink,
   discoverLatestPdfLink,
   extractTables,

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  resolvePortalUrls,
   discoverResultLink,
   discoverLatestPdfLink,
   extractTables,
@@ -442,6 +443,89 @@ test('Yachiyo PDF discovery reads heading context and excludes turnout PDFs', ()
     yachiyoCfg.pdf_link_keywords
   );
   assert.equal(noCountingPdf, null);
+});
+
+// 13. 複数ポータルURL（portal_urls）の優先順・重複排除・八千代パターン代替探索
+test('resolvePortalUrls normalizes priority order and supports multi-portal fallback discovery', () => {
+  assert.deepEqual(
+    resolvePortalUrls({
+      portal_urls: [
+        'https://www.city.yachiyo.lg.jp/soshiki/53/',
+        '',
+        '   ',
+        null,
+        'https://www.city.yachiyo.lg.jp/soshiki/53/86694.html',
+        'https://www.city.yachiyo.lg.jp/',
+        'https://www.city.yachiyo.lg.jp/soshiki/53/',
+      ],
+      portal_url: 'https://www.city.yachiyo.lg.jp/soshiki/53/',
+    }),
+    [
+      'https://www.city.yachiyo.lg.jp/soshiki/53/',
+      'https://www.city.yachiyo.lg.jp/soshiki/53/86694.html',
+      'https://www.city.yachiyo.lg.jp/',
+    ]
+  );
+
+  // portal_urls 未指定でも portal_url のみで動作（後方互換）
+  assert.deepEqual(resolvePortalUrls({ portal_url: 'https://example.jp/senkyo/' }), [
+    'https://example.jp/senkyo/',
+  ]);
+
+  // portal_urls の末尾に未重複の portal_url を追加
+  assert.deepEqual(
+    resolvePortalUrls({
+      portal_urls: ['https://example.jp/special/'],
+      portal_url: 'https://example.jp/senkyo/',
+    }),
+    ['https://example.jp/special/', 'https://example.jp/senkyo/']
+  );
+
+  // 八千代パターン: 1つ目(soshiki/53/)はリンクなし -> 2つ目(86694.html)で 90028.html を検出
+  const portals = [
+    {
+      url: 'https://www.city.yachiyo.lg.jp/soshiki/53/',
+      html: `
+        <html><body>
+          <a href="/soshiki/53/86694.html">12月20日（日曜日）は八千代市議会議員選挙の投票日</a>
+          <a href="/soshiki/53/75237.html">令和8年2月8日執行 衆議院議員総選挙 投・開票結果</a>
+        </body></html>
+      `,
+    },
+    {
+      url: 'https://www.city.yachiyo.lg.jp/soshiki/53/86694.html',
+      html: `
+        <html><body>
+          <a href="/soshiki/53/90028.html">令和8年12月20日執行 八千代市議会議員選挙 投・開票結果</a>
+        </body></html>
+      `,
+    },
+    {
+      url: 'https://www.city.yachiyo.lg.jp/',
+      html: `<html><body><a href="/soshiki/53/90028.html">開票結果</a></body></html>`,
+    },
+  ];
+  const orderedUrls = resolvePortalUrls({
+    portal_urls: portals.map((p) => p.url),
+  });
+  let discovered = null;
+  let hitPortalUrl = null;
+  for (const url of orderedUrls) {
+    const page = portals.find((p) => p.url === url);
+    const hit = discoverResultLink(
+      page.html,
+      page.url,
+      yachiyoCfg.discover_link_keywords,
+      yachiyoCfg.exclude_link_keywords
+    );
+    if (hit) {
+      discovered = hit;
+      hitPortalUrl = url;
+      break;
+    }
+  }
+  assert.equal(hitPortalUrl, 'https://www.city.yachiyo.lg.jp/soshiki/53/86694.html');
+  assert.equal(discovered?.url, 'https://www.city.yachiyo.lg.jp/soshiki/53/90028.html');
 });
 
 console.log(`\n全 ${passed} 件のオフライン検証テストに合格しました。`);
