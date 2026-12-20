@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-20T15:04:42.982Z",
+  "generated_at": "2026-12-20T15:34:32.537Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -158,10 +158,10 @@
       "portal_url": "https://www.city.yachiyo.lg.jp/soshiki/53/",
       "source_url": "https://www.city.yachiyo.lg.jp/uploaded/attachment/52122.pdf",
       "source_hash": "a43086522607f034e1a800788a8356360a7fdb3e0f14645d6dde64237cf0f248",
-      "status": "counting",
-      "error_message": null,
+      "status": "error",
+      "error_message": "最新取得に失敗（前回値を表示中）: fetch failed",
       "official_updated_at": "23時00分現在",
-      "fetched_at": "2026-12-20T15:04:42.982Z",
+      "fetched_at": "2026-12-20T15:34:32.537Z",
       "progress_pct": 77.86,
       "counted_votes": 43500,
       "total_votes_cast": null,
