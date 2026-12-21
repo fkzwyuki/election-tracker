@@ -1,0 +1,91 @@
+name: Issue Rescue Assistant
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: issue-rescue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    if: github.actor == 'fkzwyuki' && (github.event_name == 'issues' || (github.event_name == 'issue_comment' && !github.event.issue.pull_request))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run AI triage and live dry-run
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          EVENT_NAME: ${{ github.event_name }}
+          OUT_DIR: /tmp/issue-rescue
+        run: node scripts/issue-rescue.mjs
+
+      - name: Push rescue branch and create PR if needed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          OUT_DIR: /tmp/issue-rescue
+        run: |
+          set -euo pipefail
+          SHOULD_PR=$(node -e "const r = require(process.env.OUT_DIR + '/result.json'); console.log(r.shouldCreatePr ? 'true' : 'false');")
+          if [ "$SHOULD_PR" != "true" ]; then
+            echo "PR作成不要"
+            exit 0
+          fi
+          if git diff --quiet config/elections.json; then
+            echo "config/elections.json に差分なし"
+            exit 0
+          fi
+          BRANCH_NAME=$(node -e "const r = require(process.env.OUT_DIR + '/result.json'); console.log(r.branchName);")
+          PR_TITLE=$(node -e "const r = require(process.env.OUT_DIR + '/result.json'); console.log(r.prTitle);")
+          git config user.name "election-tracker-bot"
+          git config user.email "actions@github.com"
+          git checkout -b "$BRANCH_NAME"
+          git add config/elections.json
+          git commit -m "$PR_TITLE"
+          git push origin "$BRANCH_NAME"
+
+          if PR_URL=$(gh pr create --base main --head "$BRANCH_NAME" --title "$PR_TITLE" --body-file "$OUT_DIR/pr-body.md" 2>/tmp/pr-err.log); then
+            echo "" >> "$OUT_DIR/comment.md"
+            echo "#### ✅ 補正PRを作成しました" >> "$OUT_DIR/comment.md"
+            echo "- ${PR_URL}" >> "$OUT_DIR/comment.md"
+            echo "- 内容を確認し、問題なければ **Merge pull request** をタップすると自動で本番サイトへ反映されます。" >> "$OUT_DIR/comment.md"
+          else
+            echo "gh pr create failed:"
+            cat /tmp/pr-err.log || true
+            COMPARE_URL="https://github.com/${REPO}/compare/main...${BRANCH_NAME}?expand=1"
+            echo "" >> "$OUT_DIR/comment.md"
+            echo "#### 🔀 補正ブランチをpushしました（1タップでPR作成）" >> "$OUT_DIR/comment.md"
+            echo "- [PRを作成してマージする](${COMPARE_URL})" >> "$OUT_DIR/comment.md"
+            echo "- ※ 次回から自動でPRを作るには、GitHub の \`Settings → Actions → General → Workflow permissions\` で **Allow GitHub Actions to create and approve pull requests** をオンにして Save してください。" >> "$OUT_DIR/comment.md"
+          fi
+
+      - name: Post diagnosis comment to Issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          OUT_DIR: /tmp/issue-rescue
+        run: |
+          if [ -f "$OUT_DIR/comment.md" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body-file "$OUT_DIR/comment.md"
+          fi

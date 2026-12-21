@@ -1,0 +1,66 @@
+name: Rescue Election URL
+
+on:
+  workflow_dispatch:
+    inputs:
+      municipality:
+        description: "対象自治体名または選挙ID（例: 八千代）"
+        required: true
+        type: string
+      results_url:
+        description: "開票速報URL（HTML/PDF）。空欄なら再取得のみ"
+        required: false
+        default: ""
+        type: string
+      add_alias:
+        description: "注目候補に追加する別表記・通称名（カンマ区切り可）"
+        required: false
+        default: ""
+        type: string
+      clear_results_url:
+        description: "results_url をクリアして自動探索に戻す"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: election-tracker-update
+  cancel-in-progress: false
+
+jobs:
+  rescue:
+    if: github.actor == 'fkzwyuki'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run URL rescue and live verification
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INPUT_MUNICIPALITY: ${{ inputs.municipality }}
+          INPUT_RESULTS_URL: ${{ inputs.results_url }}
+          INPUT_ADD_ALIAS: ${{ inputs.add_alias }}
+          INPUT_CLEAR_RESULTS_URL: ${{ inputs.clear_results_url }}
+        run: node scripts/rescue-url.mjs
+
+      - name: Commit updated config and data if changed
+        run: |
+          git config user.name "election-tracker-bot"
+          git config user.email "actions@github.com"
+          if git diff --quiet config/elections.json docs/data/latest.json; then
+            echo "No changes in config/elections.json or docs/data/latest.json"
+            exit 0
+          fi
+          git add config/elections.json docs/data/latest.json
+          git commit -m "fix: rescue election URL and refresh results ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+          git pull --rebase
+          git push

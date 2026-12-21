@@ -179,3 +179,41 @@ cd C:\Users\onsok\.gemini\antigravity\scratch\election-tracker
 git pull --rebase
 git push
 ```
+
+---
+
+## スマホからの緊急レスキュー手順（GitHub集約版）
+
+開票日の夜、PCを開かずに **スマホの GitHub 公式アプリ（またはブラウザ）だけ** で開票速報URLの補正・再取得・PR作成まで行うための仕組みです。状況に合わせて2つの機能を使い分けられます。
+
+### 事前設定（初回1回だけ）
+Issueから自動で Pull Request（PR）を作成できるようにするため、GitHubで以下を1回だけオンにしてください：
+1. リポジトリの **`Settings`** → 左メニュー **`Actions`** → **`General`** を開く。
+2. 下部の **Workflow permissions** で **`Allow GitHub Actions to create and approve pull requests`** にチェックを入れて **`Save`**。
+   * ※ 未設定のままでも、ワークフローは自動で補正ブランチを push し、**1タップでPR作成できる Compare URL** をIssueに返信します。
+
+### 機能①：URL即時補正＆反映（`Rescue Election URL`）
+「速報URLが分かっているので、今すぐ本番サイトに反映したい」ときに使います（PR確認なしで即時反映）。
+1. GitHub の **`Actions`** タブ → **`Rescue Election URL`** を選択。
+2. **`Run workflow`** をタップし、必要な項目を入力して実行：
+   * **`municipality`**（必須）: 対象自治体名または選挙ID（例：`八千代`）
+   * **`results_url`**（任意）: 開票速報ページの直接URL（HTML/PDF）。空欄なら再取得のみ
+   * **`add_alias`**（任意）: 注目候補に追加する別表記・通称名（カンマ区切り可）
+   * **`clear_results_url`**（任意）: チェックすると `results_url` をクリアして自動探索モードに戻す
+3. ライブ取得テストが正常（`error` 以外）に通過した場合のみ、`config/elections.json` と `docs/data/latest.json` が同時更新され、数十秒で本番サイトへ反映されます（失敗時はどちらも書き換えません）。
+
+### 機能②：Issue 投下 → 自動診断＆PR作成（`Issue Rescue Assistant`）
+「ざっくり状況を伝えて、AIに診断・テスト・PR作成まで任せたい」ときに使います。
+1. GitHub の **`Issues`** タブ → **`New issue`** をタップ。
+2. タイトル・本文に普段の言葉で書いて投稿します：
+   * 例タイトル: `八千代が取れない`
+   * 例本文: `八千代市の速報URLは https://www.city.yachiyo.lg.jp/soshiki/53/90028.html です。`
+3. 数十秒後に GitHub Actions が自動で以下を実行し、Issueにコメントを返信します：
+   * 本文から対象選挙・URL・別表記などの意図を抽出（`gemini-3.5-flash-lite`、失敗時はルール抽出に自動フォールバック）
+   * ライブ取得テストを実行し、**注目候補の順位・得票数・開票率** をスマホ向けに整理して報告
+   * エラー / 開票前だった場合は、ページのHTML診断（HTTP状態・表数・PDF候補・リンク候補）もあわせて表示
+   * 変更がありテスト通過した場合は `config/elections.json` だけの補正PRを作成（または1タップCompare URLを返信）
+4. 内容が正しければ **`Merge pull request`** を1タップ。マージすると `Update Election Results` が自動起動して本番サイトへ反映されます。
+   * ※ 同じIssueにコメントで追加のURLや別表記を返信しても、自動で再診断します。
+
+> **セキュリティ保護**: 両ワークフローは `github.actor == 'fkzwyuki'` のみ実行され、指定URLに対しても内部IP / `localhost` 等を拒否する検証（SSRF対策）が入っています。
