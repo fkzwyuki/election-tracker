@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   resolvePortalUrls,
+  isPdfUrl,
   discoverResultLink,
   discoverLatestPdfLink,
   extractTables,
@@ -526,6 +527,118 @@ test('resolvePortalUrls normalizes priority order and supports multi-portal fall
   }
   assert.equal(hitPortalUrl, 'https://www.city.yachiyo.lg.jp/soshiki/53/86694.html');
   assert.equal(discovered?.url, 'https://www.city.yachiyo.lg.jp/soshiki/53/90028.html');
+});
+
+// 14. isPdfUrl 判定
+test('isPdfUrl distinguishes PDF links with or without query strings from HTML pages', () => {
+  assert.equal(isPdfUrl('https://example.jp/result.pdf'), true);
+  assert.equal(isPdfUrl('https://example.jp/result.PDF?v=2'), true);
+  assert.equal(isPdfUrl('https://example.jp/result.html'), false);
+  assert.equal(isPdfUrl('https://example.jp/pdf-info/index.html'), false);
+  assert.equal(isPdfUrl(''), false);
+});
+
+// 15. 大網白里市「投開票状況」の検出＋ゴミリンク除外（評価結果・プロポーザル結果・開票案内のみ）
+test('discoverResultLink matches 投開票状況 and filters unrelated result/info noise', () => {
+  const oamiHtml = `
+    <html><body>
+      <a href="/0000015854.html">大網白里市長選挙（令和8年12月20日執行）投開票状況</a>
+      <a href="/0000015837.html">令和8年大網白里市長選挙 期日前投票者数</a>
+    </body></html>
+  `;
+  const oamiHit = discoverResultLink(oamiHtml, 'https://www.city.oamishirasato.lg.jp/');
+  assert.equal(oamiHit?.url, 'https://www.city.oamishirasato.lg.jp/0000015854.html');
+
+  const noiseHtml = `
+    <html><body>
+      <a href="/list03298.html">評価結果</a>
+      <a href="/proposal.html">焼山浄化センター等維持管理業務委託公募型プロポーザルの審査結果について</a>
+      <a href="/page020462.html">神立駅西口市有地の民間活用に向けた公募型プロポーザル結果について</a>
+      <a href="/news/detail.php?news=751">丸森町長選挙の開票について</a>
+    </body></html>
+  `;
+  const noiseHit = discoverResultLink(noiseHtml, 'https://example.jp/');
+  assert.equal(noiseHit, null);
+});
+
+// 16. 三芳町: 横持ち複数時刻テーブルで左端の途中値ではなく右端の「確定 22時10分」を抽出
+test('Miyoshi horizontal multi-time table picks final column and 100% progress', () => {
+  const miyoshiHtml = `
+    <html><body>
+      <table>
+        <tr><th>届出番号</th><th>候補者名</th><th>得票数 22時00分 現在</th><th>得票数 --時--分 現在</th><th>得票数 --時--分 現在</th><th>確定 22時10分</th></tr>
+        <tr><td>1</td><td>本名 ひろし</td><td>2,099</td><td></td><td></td><td>2,106</td></tr>
+        <tr><td>2</td><td>山田 まさひろ</td><td>3,782</td><td></td><td></td><td>3,786</td></tr>
+        <tr><td>3</td><td>林 いさお</td><td>5,649</td><td></td><td></td><td>5,681</td></tr>
+        <tr><td>開票率</td><td>99.04%</td><td>-%</td><td>-%</td><td>100%</td></tr>
+      </table>
+    </body></html>
+  `;
+  const tables = extractTables(miyoshiHtml);
+  const candidates = parseCandidatesFromTables(tables);
+  const meta = parseMetadataFromHtml(miyoshiHtml);
+  assert.equal(candidates.length, 3);
+  assert.equal(candidates.find((c) => c.name.includes('林'))?.votes, 5681);
+  assert.equal(meta.progressPct, 100);
+  assert.equal(meta.officialUpdatedAt, '22時10分');
+  assert.equal(meta.isFinal, true);
+});
+
+// 17. 阿久根市: 非標準見出し「最終 (午後9時5分確定)」のHTML表を直接抽出
+test('Akune non-standard final column header extracts all 3 candidates directly', () => {
+  const akuneHtml = `
+    <html><body>
+      <table>
+        <tr><th>当日有権者数</th><th>投票者数</th><th>投票率</th></tr>
+        <tr><td>14,985人</td><td>9,374人</td><td>62.56%</td></tr>
+      </table>
+      <table>
+        <tr><th>届出番号</th><th>候補者氏名</th><th>最終 (午後9時5分確定)</th></tr>
+        <tr><td>1</td><td>渡辺 ひさはる</td><td>769票</td></tr>
+        <tr><td>2</td><td>白石 じゅんいち</td><td>2,909票</td></tr>
+        <tr><td>3</td><td>松崎 ゆうすけ</td><td>5,651票</td></tr>
+      </table>
+    </body></html>
+  `;
+  const tables = extractTables(akuneHtml);
+  const candidates = parseCandidatesFromTables(tables);
+  const meta = parseMetadataFromHtml(akuneHtml);
+  assert.equal(candidates.length, 3);
+  assert.equal(candidates.find((c) => c.name.includes('松崎'))?.votes, 5651);
+  assert.equal(meta.officialUpdatedAt, '午後9時5分');
+  assert.equal(meta.isFinal, true);
+});
+
+// 18. 丸森町: 「期日前投票者数 2,086」を誤マッチせず「投票総数 6,147」で誤報ガード通過
+test('Marumori metadata prefers 投票総数 over 期日前投票者数 and passes sanity guard', () => {
+  const marumoriHtml = `
+    <html><body>
+      <p>投票者数（速報） 期日前投票者数 2,086</p>
+      <table>
+        <tr><th>候補者名</th><th>得票数</th><th></th></tr>
+        <tr><td>大槻 まさよし</td><td>2,545</td><td>当選人</td></tr>
+        <tr><td>きくち 修一</td><td>2,276</td><td></td></tr>
+        <tr><td>鈴木 美智子</td><td>1,238</td><td></td></tr>
+      </table>
+      <table>
+        <tr><th>投票総数</th><td>6,147</td></tr>
+        <tr><th>有効投票</th><td>6,059</td></tr>
+        <tr><th>無効投票</th><td>88</td></tr>
+      </table>
+    </body></html>
+  `;
+  const tables = extractTables(marumoriHtml);
+  const candidates = parseCandidatesFromTables(tables);
+  const meta = parseMetadataFromHtml(marumoriHtml);
+  const sanity = validateExtractionSanity(candidates, meta, {
+    seats: 1,
+    total_candidates: 3,
+    watch_candidates: [{ name: '大槻 まさよし', aliases: ['大槻'] }],
+  });
+  assert.equal(meta.totalVotesCast, 6147);
+  assert.equal(candidates.length, 3);
+  assert.equal(candidates.find((c) => c.name.includes('大槻'))?.votes, 2545);
+  assert.equal(sanity.ok, true, sanity.reasons.join(' / '));
 });
 
 console.log(`\n全 ${passed} 件のオフライン検証テストに合格しました。`);

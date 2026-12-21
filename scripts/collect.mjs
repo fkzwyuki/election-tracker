@@ -120,6 +120,10 @@ async function fetchHtml(url, encodingHint = 'auto') {
 // 入口ページから最新の速報URLを自動探索
 // ---------------------------------------------------------------------------
 
+function isPdfUrl(url) {
+  return /\.pdf(?:$|\?)/i.test(String(url || '').trim());
+}
+
 function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結果'], excludeKeywords = []) {
   const linkRegex = /<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   const candidates = [];
@@ -130,6 +134,15 @@ function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結�
     if (!href || href.startsWith('#') || href.startsWith('javascript:')) continue;
     if (text.includes('過去')) continue;
     if (excludeKeywords.some((kw) => kw && text.includes(kw))) continue;
+    if (
+      /評価結果|プロポーザル|審査結果|入札結果|選定結果|採用試験|検定結果|調査結果/.test(text) &&
+      !/選挙|開票/.test(text)
+    ) {
+      continue;
+    }
+    if (/開票について/.test(text) && !/速報|結果|状況/.test(text)) {
+      continue;
+    }
     if (/投票速報|投票結果|投票状況|投票日|期日前|選挙公報|立候補|説明会|結果の推移|関係する書類/.test(text) && !/開票/.test(text)) {
       continue;
     }
@@ -140,10 +153,11 @@ function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結�
       if (href.toLowerCase().includes(kw.toLowerCase())) score += 1;
     }
     if (text.includes('開票速報') || text.includes('開票結果')) score += 5;
+    else if (text.includes('開票状況')) score += 2;
 
     const timeKey = extractTimeSortKey(text);
     if (text.includes('開票') && timeKey > 0) score += 6;
-    if (/(?:投票[・･]?開票|投開票)/.test(text) && timeKey === 0) score -= 3;
+    if (/(?:投票[・･]?開票|投開票)/.test(text) && timeKey === 0) score -= 1;
     if (href.toLowerCase().endsWith('.pdf')) score -= 1; // HTML表を優先
 
     if (score > 0) {
@@ -175,7 +189,9 @@ function extractTimeSortKey(text) {
   return hour * 60 + min;
 }
 
-function discoverLatestPdfLink(html, baseUrl, keywords = ['開票速報', '開票結果']) {
+const DEFAULT_PDF_KEYWORDS = ['開票速報', '開票結果', '開票状況', '確定速報'];
+
+function discoverLatestPdfLink(html, baseUrl, keywords = DEFAULT_PDF_KEYWORDS) {
   const headings = [...html.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi)].map((hm) => ({
     index: hm.index,
     text: stripTags(hm[1]),
@@ -330,11 +346,14 @@ function buildExtractionPrompt(sourceKindLabel, electionCfg, extraNotes = []) {
   return promptLines.join('\n');
 }
 
-async function callGeminiStructuredExtraction(parts, electionCfg) {
+async function callGeminiJson(parts, electionCfg = {}, tier = 'fast') {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY が未設定です（GitHub Secretsに設定してください）');
   }
+
+  const isStrong = tier === 'strong';
+  const timeoutMs = isStrong ? 45000 : 30000;
 
   function buildBody(withThinkingBudgetZero) {
     const generationConfig = {
@@ -356,15 +375,17 @@ async function callGeminiStructuredExtraction(parts, electionCfg) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildBody(withThinkingBudgetZero)),
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
-  // 試行するモデル候補（無料枠の503混雑・404非対応に備えて自動フォールバック）
-  const initialModels = [
-    process.env.GEMINI_MODEL || 'gemini-flash-latest',
-    'gemini-flash-lite-latest',
-  ];
+  const initialModels = isStrong
+    ? ['gemini-3.8-flash', 'gemini-4-helium', 'gemini-pro-latest']
+    : [
+        process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-flash-latest',
+      ];
   const tried = new Set();
   const queue = [...new Set(initialModels)];
   let discoveredLoaded = false;
@@ -377,11 +398,13 @@ async function callGeminiStructuredExtraction(parts, electionCfg) {
     if (!model || tried.has(model)) continue;
     tried.add(model);
 
-    try {
-      let attempt = await callModel(model, true);
+    // flash-lite 系は thinkingConfig 非対応のモデルが多いため最初から外して高速化
+    const useThinkingZero = !/lite/i.test(model);
 
-      // thinkingConfig非対応モデル(400)の場合はフラグを外して即リトライ
-      if (attempt.status === 400) {
+    try {
+      let attempt = await callModel(model, useThinkingZero);
+
+      if (attempt.status === 400 && useThinkingZero) {
         const errBody = await attempt.text();
         if (/thinking/i.test(errBody)) {
           console.log(`[${electionCfg.id}] ${model} は thinkingBudget 非対応のため通常モードで再試行`);
@@ -409,18 +432,18 @@ async function callGeminiStructuredExtraction(parts, electionCfg) {
           if (!tried.has(d) && !queue.includes(d)) queue.push(d);
         }
       }
-      await sleep(2500);
+      await sleep(1500);
     } catch (e) {
       lastError = `Gemini API error (${model}): ${e.message}`;
       console.log(`[${electionCfg.id}] ${model} 通信エラー (${e.message}) -> 別モデルへフォールバック`);
-      await sleep(2000);
+      await sleep(1000);
     }
   }
 
   if (!res) {
-    throw new Error(lastError || 'Gemini API のすべてのフォールバックモデルで失敗しました');
+    throw new Error(lastError || `Gemini API (${tier}) のすべてのフォールバックモデルで失敗しました`);
   }
-  console.log(`[${electionCfg.id}] Gemini モデル使用: ${usedModel}`);
+  console.log(`[${electionCfg.id}] Gemini モデル使用 (${tier}): ${usedModel}`);
 
   const json = await res.json();
   const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
@@ -429,7 +452,11 @@ async function callGeminiStructuredExtraction(parts, electionCfg) {
   }
 
   const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
-  const parsed = JSON.parse(cleaned);
+  return { parsed: JSON.parse(cleaned), model: usedModel };
+}
+
+async function callGeminiStructuredExtraction(parts, electionCfg, tier = 'fast') {
+  const { parsed } = await callGeminiJson(parts, electionCfg, tier);
   const candidates = (parsed.candidates || [])
     .map((c) => ({
       name: normalizeText(c.name),
@@ -447,7 +474,7 @@ async function callGeminiStructuredExtraction(parts, electionCfg) {
   };
 }
 
-async function parsePdfWithGemini(pdfBuf, electionCfg) {
+async function parsePdfWithGemini(pdfBuf, electionCfg, tier = 'fast') {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error('画像PDFを検出しましたが GEMINI_API_KEY が未設定です（GitHub Secretsに設定してください）');
   }
@@ -461,7 +488,128 @@ async function parsePdfWithGemini(pdfBuf, electionCfg) {
     },
     { text: prompt },
   ];
-  return callGeminiStructuredExtraction(parts, electionCfg);
+  return callGeminiStructuredExtraction(parts, electionCfg, tier);
+}
+
+// ---------------------------------------------------------------------------
+// 方向性A: AIリンク選択（同一ドメイン・実リンク一致検証・最大2ホップ用）
+// ---------------------------------------------------------------------------
+
+function extractElectionLinksForAi(html, baseUrl, options = {}) {
+  const { pdfOnly = false, maxLinks = 80 } = options;
+  let baseHost = '';
+  try {
+    baseHost = new URL(baseUrl).host;
+  } catch {
+    return [];
+  }
+
+  const linkRegex = /<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const out = [];
+  const seen = new Set();
+  let m;
+  while ((m = linkRegex.exec(html)) !== null) {
+    const href = m[1].trim();
+    if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:')) continue;
+    const text = stripTags(m[2]);
+    if (!text) continue;
+    let abs = '';
+    try {
+      const u = new URL(href, baseUrl);
+      if (u.host !== baseHost) continue;
+      abs = u.toString();
+    } catch {
+      continue;
+    }
+    if (pdfOnly) {
+      if (!isPdfUrl(abs)) continue;
+    } else if (!/開票|速報|結果|選挙|知事|市長|町長|村長|市議|町議|村議|確定|現在|pdf/i.test(`${text} ${href}`)) {
+      continue;
+    }
+    const key = `${abs}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ text: text.slice(0, 120), url: abs });
+    if (out.length >= maxLinks) break;
+  }
+  return out;
+}
+
+async function discoverResultLinkWithAi(html, baseUrl, electionCfg) {
+  if (!process.env.GEMINI_API_KEY) return null;
+  const links = extractElectionLinksForAi(html, baseUrl, { pdfOnly: false, maxLinks: 80 });
+  if (links.length === 0) return null;
+
+  const prompt = [
+    `対象選挙: ${electionCfg.election_date} 執行「${electionCfg.name}」（${electionCfg.prefecture || ''}${electionCfg.municipality || ''}）`,
+    `以下は自治体公式HP（${baseUrl}）内の選挙関連リンク一覧です。`,
+    '今回の開票速報・開票結果・投開票状況ページ、開票結果PDF、または今回選挙の特設ハブページへ進むための最優先リンクを1件だけ選んでください。',
+    'ルール:',
+    '- 期日前投票・投票状況のみ・選挙公報・立候補者一覧・過去の選挙・「開票について（日時と会場の案内のみ）」・選挙以外の結果（評価結果・プロポーザル・入札結果等）は除外してください。',
+    '- 該当リンクがなければ selected_url を null、link_type を "none" にしてください。',
+    '- selected_url は必ず下記一覧のURLをそのまま完全一致で返してください。',
+    'JSON形式のみ: {"selected_url": string|null, "link_type": "result_page"|"result_pdf"|"hub_page"|"none", "reason": string}',
+    '',
+    ...links.map((l, i) => `${i + 1}. ${l.text} -> ${l.url}`),
+  ].join('\n');
+
+  try {
+    const { parsed } = await callGeminiJson([{ text: prompt }], electionCfg, 'fast');
+    const selectedUrl = typeof parsed?.selected_url === 'string' ? parsed.selected_url.trim() : null;
+    const reason = String(parsed?.reason || '').trim();
+    const linkType = String(parsed?.link_type || 'none');
+    if (!selectedUrl) {
+      console.log(`[${electionCfg.id}] AIリンク選択 (${baseUrl}): 該当なし (${reason})`);
+      return null;
+    }
+    const matched = links.find((l) => l.url === selectedUrl);
+    if (!matched) {
+      console.warn(`[${electionCfg.id}] AIリンク選択を破棄（実リンクリスト不一致）: ${selectedUrl}`);
+      return null;
+    }
+    console.log(`[${electionCfg.id}] AIリンク選択 (${linkType}): ${matched.text} -> ${matched.url} [理由: ${reason}]`);
+    return { url: matched.url, text: matched.text, linkType, reason };
+  } catch (e) {
+    console.warn(`[${electionCfg.id}] AIリンク選択失敗 (${baseUrl}): ${e.message}`);
+    return null;
+  }
+}
+
+async function discoverPdfLinkWithAi(html, baseUrl, electionCfg) {
+  if (!process.env.GEMINI_API_KEY) return null;
+  const links = extractElectionLinksForAi(html, baseUrl, { pdfOnly: true, maxLinks: 60 });
+  if (links.length === 0) return null;
+
+  const prompt = [
+    `対象選挙: ${electionCfg.election_date} 執行「${electionCfg.name}」（${electionCfg.prefecture || ''}${electionCfg.municipality || ''}）`,
+    `以下は公式ページ（${baseUrl}）内のPDFリンク一覧です。`,
+    '候補者別の最新「開票速報・開票結果PDF」（確定版・最新時刻・得票順を優先）を1件だけ選んでください。',
+    '選挙公報・立候補届出一覧・投票所一覧・投票状況のみ（開票前のもの）・過去選挙のPDFは除外し、無ければ selected_url を null にしてください。',
+    'selected_url は必ず下記一覧のURLをそのまま完全一致で返してください。',
+    'JSON形式のみ: {"selected_url": string|null, "reason": string}',
+    '',
+    ...links.map((l, i) => `${i + 1}. ${l.text} -> ${l.url}`),
+  ].join('\n');
+
+  try {
+    const { parsed } = await callGeminiJson([{ text: prompt }], electionCfg, 'fast');
+    const selectedUrl = typeof parsed?.selected_url === 'string' ? parsed.selected_url.trim() : null;
+    const reason = String(parsed?.reason || '').trim();
+    if (!selectedUrl) {
+      console.log(`[${electionCfg.id}] AI PDF選択 (${baseUrl}): 該当なし (${reason})`);
+      return null;
+    }
+    const matched = links.find((l) => l.url === selectedUrl);
+    if (!matched) {
+      console.warn(`[${electionCfg.id}] AI PDF選択を破棄（実リンクリスト不一致）: ${selectedUrl}`);
+      return null;
+    }
+    console.log(`[${electionCfg.id}] AI PDF選択: ${matched.text} -> ${matched.url} [理由: ${reason}]`);
+    return { url: matched.url, text: matched.text, reason };
+  } catch (e) {
+    console.warn(`[${electionCfg.id}] AI PDF選択失敗 (${baseUrl}): ${e.message}`);
+    return null;
+  }
 }
 
 function extractCompactHtmlForLlm(html, electionCfg = {}, maxChars = 35000) {
@@ -538,7 +686,7 @@ function hasHtmlCountingSignals(html, electionCfg = {}) {
   });
 }
 
-async function parseHtmlWithGemini(html, electionCfg, reason = '') {
+async function parseHtmlWithGemini(html, electionCfg, reason = '', tier = 'fast') {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error('GEMINI_API_KEY が未設定です（GitHub Secretsに設定してください）');
   }
@@ -558,7 +706,7 @@ async function parseHtmlWithGemini(html, electionCfg, reason = '') {
     compactHtml,
   ].join('\n');
 
-  return callGeminiStructuredExtraction([{ text: prompt }], electionCfg);
+  return callGeminiStructuredExtraction([{ text: prompt }], electionCfg, tier);
 }
 
 // ---------------------------------------------------------------------------
@@ -591,20 +739,61 @@ function findCandidateHeader(rows, parserCfg = {}) {
   const nameHints = parserCfg.name_column_hint || ['候補者', '氏名', '立候補者'];
   const voteHints = parserCfg.votes_column_hint || ['得票', '票数', '計'];
   const nonVoteColRe = /順位|得票順|得票率|割合|比率|番号/;
+  const explicitVoteRe = /得票数|票数/;
+  const timeOrFinalColRe = /(?:最終|確定|現在|[0-9]{1,2}時[0-9]{1,2}分)/;
+  const skipRowRe = /^(合計|計|有効|無効|総計|小計|開票率)/;
 
   for (let i = 0; i < Math.min(3, rows.length); i++) {
     const row = rows[i];
     const nIdx = row.findIndex((c) => nameHints.some((h) => c.includes(h)));
-    let vIdx = row.findIndex(
-      (c, idx) => idx !== nIdx && !nonVoteColRe.test(c) && /得票数|票数/.test(c)
-    );
-    if (vIdx === -1) {
-      vIdx = row.findIndex(
-        (c, idx) => idx !== nIdx && !nonVoteColRe.test(c) && voteHints.some((h) => c.includes(h))
-      );
+    if (nIdx === -1) continue;
+
+    const voteCandidates = [];
+    for (let idx = 0; idx < row.length; idx++) {
+      if (idx === nIdx) continue;
+      const cell = row[idx];
+      if (!cell || nonVoteColRe.test(cell)) continue;
+      const isExplicit = explicitVoteRe.test(cell);
+      const isHint = voteHints.some((h) => cell.includes(h));
+      const isTimeOrFinal = timeOrFinalColRe.test(cell);
+      if (!isExplicit && !isHint && !isTimeOrFinal) continue;
+
+      let populatedCount = 0;
+      for (let r = i + 1; r < rows.length; r++) {
+        const dataRow = rows[r];
+        if (!dataRow || dataRow.length <= Math.max(nIdx, idx)) continue;
+        const rawName = dataRow[nIdx];
+        if (!rawName || skipRowRe.test(rawName)) continue;
+        if (parseNumber(dataRow[idx]) !== null) populatedCount += 1;
+      }
+
+      voteCandidates.push({
+        colIdx: idx,
+        isExplicit,
+        isHint,
+        timeKey: extractTimeSortKey(cell),
+        populatedCount,
+      });
     }
-    if (nIdx !== -1 && vIdx !== -1 && nIdx !== vIdx) {
-      return { headerIdx: i, nameCol: nIdx, voteCol: vIdx };
+
+    if (voteCandidates.length === 0) continue;
+
+    const populated = voteCandidates.filter((c) => c.populatedCount > 0);
+    if (populated.length > 0) {
+      populated.sort(
+        (a, b) =>
+          b.timeKey - a.timeKey ||
+          Number(b.isExplicit) - Number(a.isExplicit) ||
+          Number(b.isHint) - Number(a.isHint) ||
+          b.colIdx - a.colIdx
+      );
+      return { headerIdx: i, nameCol: nIdx, voteCol: populated[0].colIdx };
+    }
+
+    // 全候補列が未入力（開票前待機テーブル）の場合は明示的な得票列を返す
+    const fallbackExplicit = voteCandidates.find((c) => c.isExplicit) || voteCandidates.find((c) => c.isHint);
+    if (fallbackExplicit) {
+      return { headerIdx: i, nameCol: nIdx, voteCol: fallbackExplicit.colIdx };
     }
   }
   return null;
@@ -632,7 +821,7 @@ function parseCandidatesFromTables(tables, parserCfg = {}) {
       const rawName = row[nameCol];
       const rawVotes = row[voteCol];
 
-      if (!rawName || /^(合計|計|有効|無効|総計|小計)/.test(rawName)) continue;
+      if (!rawName || /^(合計|計|有効|無効|総計|小計|開票率)/.test(rawName)) continue;
       if (/(辞退|死亡|立候補取消|失格)/.test(row.join(' '))) continue;
       const votes = parseNumber(rawVotes);
       if (votes === null) continue;
@@ -656,23 +845,52 @@ function parseCandidatesFromTables(tables, parserCfg = {}) {
 function parseMetadataFromHtml(html, parserCfg = {}) {
   const plainText = stripTags(html);
 
-  const progressRegex = new RegExp(
-    parserCfg.progress_regex || '開票率[：:\\s]*([0-9]+(?:\\.[0-9]+)?)\\s*[%％]'
+  const progressValues = [];
+  const collectProgress = (re) => {
+    const globalRe = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    let pm;
+    while ((pm = globalRe.exec(plainText)) !== null) {
+      const v = Number(pm[1]);
+      if (Number.isFinite(v) && v >= 0 && v <= 100) progressValues.push(v);
+    }
+  };
+  const defaultProgressRe = /開票率[：:\s]*([0-9]+(?:\.[0-9]+)?)\s*[%％]/;
+  if (parserCfg.progress_regex) collectProgress(new RegExp(parserCfg.progress_regex));
+  collectProgress(defaultProgressRe);
+  // 横持ち複数時刻列の「開票率 99.04% -% -% 100%」行から最新(最大)の開票率を抽出
+  const progressRowRe = /開票率(?:\s+(?:[0-9]+(?:\.[0-9]+)?|-)\s*[%％]){2,}/g;
+  let prm;
+  while ((prm = progressRowRe.exec(plainText)) !== null) {
+    for (const nm of prm[0].matchAll(/([0-9]+(?:\.[0-9]+)?)\s*[%％]/g)) {
+      const v = Number(nm[1]);
+      if (Number.isFinite(v) && v >= 0 && v <= 100) progressValues.push(v);
+    }
+  }
+  const progressPct = progressValues.length > 0 ? Math.max(...progressValues) : null;
+
+  const matchNonPrefixVotes = (re) => {
+    const globalRe = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    let vm;
+    while ((vm = globalRe.exec(plainText)) !== null) {
+      const before = plainText.slice(Math.max(0, vm.index - 6), vm.index);
+      if (/(?:期日前|不在者|当日)$/.test(before)) continue;
+      return parseNumber(vm[1]);
+    }
+    return null;
+  };
+  const priorityTotalVotesRe = /(?:投票者総数|投票総数)[：:\s]*([0-9,]+)/;
+  const secondaryTotalVotesRe = /(?<!期日前|不在者|当日)(?:投票者数|有効投票)[：:\s]*([0-9,]+)/;
+  const totalVotesCast =
+    matchNonPrefixVotes(priorityTotalVotesRe) ??
+    (parserCfg.total_votes_cast_regex ? matchNonPrefixVotes(new RegExp(parserCfg.total_votes_cast_regex)) : null) ??
+    matchNonPrefixVotes(secondaryTotalVotesRe);
+
+  const finalTimeMatch = plainText.match(
+    /(?:確定時刻|確定)[：:\s]*((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)|((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)\s*確定/
   );
-  const progressMatch = plainText.match(progressRegex);
-  const progressPct = progressMatch ? Number(progressMatch[1]) : null;
-
-  const defaultTotalVotesRe = /(?:投票者総数|投票総数|投票者数|有効投票)[：:\s]*([0-9,]+)/;
-  const cfgTotalVotesRe = parserCfg.total_votes_cast_regex
-    ? new RegExp(parserCfg.total_votes_cast_regex)
-    : defaultTotalVotesRe;
-  const totalVotesMatch = plainText.match(cfgTotalVotesRe) || plainText.match(defaultTotalVotesRe);
-  const totalVotesCast = totalVotesMatch ? parseNumber(totalVotesMatch[1]) : null;
-
-  const finalTimeMatch = plainText.match(/確定時刻[：:\s]*([0-9]{1,2}時[0-9]{1,2}分)/);
   const kaihyoIdx = plainText.indexOf('開票状況') !== -1 ? plainText.indexOf('開票状況') : plainText.indexOf('開票');
   const kaihyoSlice = kaihyoIdx !== -1 ? plainText.slice(kaihyoIdx) : plainText;
-  const defaultUpdatedAtRe = /((?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\s*(?:現在|確定)/;
+  const defaultUpdatedAtRe = /((?:午前|午後)?(?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\s*(?:現在|確定)/;
   const cfgUpdatedAtRe = parserCfg.updated_at_regex
     ? new RegExp(parserCfg.updated_at_regex)
     : defaultUpdatedAtRe;
@@ -683,7 +901,7 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
     plainText.match(cfgUpdatedAtRe) ||
     plainText.match(defaultUpdatedAtRe);
   const officialUpdatedAt = updatedAtMatch ? updatedAtMatch[1] || updatedAtMatch[2] || null : null;
-  const isFinal = Boolean(finalTimeMatch);
+  const isFinal = Boolean(finalTimeMatch) || Boolean(updatedAtMatch && /確定/.test(updatedAtMatch[0]));
 
   return { progressPct, totalVotesCast, officialUpdatedAt, isFinal };
 }
@@ -790,6 +1008,8 @@ function buildElectionReport(electionCfg, rawData) {
     officialUpdatedAt = null,
     sourceUrl = electionCfg.results_url || electionCfg.portal_url,
     sourceHash = null,
+    discoveredResultUrl = null,
+    portalHashes = null,
     status = 'pre_count', // 'pre_count' | 'counting' | 'final' | 'error'
     errorMessage = null,
   } = rawData;
@@ -938,6 +1158,8 @@ function buildElectionReport(electionCfg, rawData) {
     portal_url: electionCfg.portal_url,
     source_url: sourceUrl,
     source_hash: sourceHash,
+    ...(discoveredResultUrl ? { discovered_result_url: discoveredResultUrl } : {}),
+    ...(portalHashes && Object.keys(portalHashes).length > 0 ? { portal_hashes: portalHashes } : {}),
     status,
     error_message: errorMessage,
     official_updated_at: officialUpdatedAt,
@@ -1090,8 +1312,71 @@ function finalizeGeminiReport(electionCfg, gemData, fallback, prevReport, label)
     officialUpdatedAt: gemData.officialUpdatedAt || fallback.officialUpdatedAt,
     sourceUrl: fallback.sourceUrl,
     sourceHash: fallback.sourceHash,
+    discoveredResultUrl: fallback.discoveredResultUrl || null,
+    portalHashes: fallback.portalHashes || null,
     status,
   });
+}
+
+async function runGeminiWithEscalation(runnerFn, electionCfg, fallbackMeta, prevReport, label) {
+  let fastErr = null;
+  try {
+    const fastData = await runnerFn('fast');
+    if (fastData.candidates.length > 0) {
+      const progressPct = fastData.progressPct ?? fallbackMeta.progressPct ?? null;
+      const totalVotesCast = fastData.totalVotesCast ?? fallbackMeta.totalVotesCast ?? null;
+      const sanity = validateExtractionSanity(
+        fastData.candidates,
+        { progressPct, totalVotesCast },
+        electionCfg,
+        prevReport
+      );
+      if (sanity.ok) {
+        return finalizeGeminiReport(electionCfg, fastData, fallbackMeta, prevReport, label);
+      }
+      fastErr = `異常値 (${sanity.reasons.join(' / ')})`;
+    } else {
+      fastErr = '候補抽出0名';
+    }
+  } catch (e) {
+    fastErr = e.message;
+  }
+
+  console.warn(`[${electionCfg.id}] ${label} (fast) が不完全のため上位モデルへエスカレーション: ${fastErr}`);
+  const strongData = await runnerFn('strong');
+  if (strongData.candidates.length === 0) {
+    throw new Error(`${label}失敗（上位モデルでも候補抽出0名）: ${fastErr}`);
+  }
+  return finalizeGeminiReport(electionCfg, strongData, fallbackMeta, prevReport, `${label}(上位モデル)`);
+}
+
+async function collectFromPdfUrl(pdfUrl, pdfLabel, electionCfg, prevReport, ctx = {}) {
+  const { force = false, portalHashes = null, discoveredResultUrl = null } = ctx;
+  const pdf = await fetchBinary(pdfUrl);
+
+  if (!force && prevReport && prevReport.source_hash === pdf.hash && prevReport.status !== 'error') {
+    console.log(`[${electionCfg.id}] PDF変更なし（Gemini呼出スキップ）`);
+    return {
+      ...prevReport,
+      ...(portalHashes && Object.keys(portalHashes).length > 0 ? { portal_hashes: portalHashes } : {}),
+      ...(discoveredResultUrl ? { discovered_result_url: discoveredResultUrl } : {}),
+      fetched_at: new Date().toISOString(),
+    };
+  }
+
+  return runGeminiWithEscalation(
+    (tier) => parsePdfWithGemini(pdf.buf, electionCfg, tier),
+    electionCfg,
+    {
+      officialUpdatedAt: pdfLabel,
+      sourceUrl: pdf.finalUrl,
+      sourceHash: pdf.hash,
+      discoveredResultUrl,
+      portalHashes,
+    },
+    prevReport,
+    'PDF解析'
+  );
 }
 
 function resolvePortalUrls(electionCfg = {}) {
@@ -1104,7 +1389,11 @@ function resolvePortalUrls(electionCfg = {}) {
 
 async function collectSingleElection(electionCfg, prevReport, options = {}) {
   const { force = false } = options;
-  let targetUrl = electionCfg.results_url;
+  let targetUrl = electionCfg.results_url || '';
+  let discoveredResultUrl = null;
+  let discoveredPdfLabel = null;
+  const portalHashes = { ...(prevReport?.portal_hashes || {}) };
+  let usedStickyUrl = false;
 
   try {
     const todayJst = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date());
@@ -1120,17 +1409,40 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
       return prevReport;
     }
 
-    // 1. results_url 未設定なら入口ページ群（portal_urls -> portal_url）から最新速報リンクを自動探索
-    const portalUrls = resolvePortalUrls(electionCfg);
-    if (!targetUrl && portalUrls.length > 0) {
+    // ガード1: すでに開票中/確定で有効URLが判明済みなら再探索せず固定再利用
+    if (
+      !force &&
+      !targetUrl &&
+      prevReport &&
+      (prevReport.status === 'counting' || prevReport.status === 'final') &&
+      prevReport.election_date === electionCfg.election_date &&
+      prevReport.discovered_result_url
+    ) {
+      targetUrl = prevReport.discovered_result_url;
+      discoveredResultUrl = targetUrl;
+      usedStickyUrl = true;
+      console.log(`[${electionCfg.id}] 確定済み発見URLを再利用: ${targetUrl}`);
+    }
+
+    const discoverFromPortals = async () => {
+      const portalUrls = resolvePortalUrls(electionCfg);
+      if (portalUrls.length === 0) return null;
+
       let fallbackDirectPdf = null;
       let fetchedAny = false;
       let lastPortalErr = null;
+      const pdfKeywords = electionCfg.pdf_link_keywords || DEFAULT_PDF_KEYWORDS;
+      const aiHubCandidates = [];
+      const aiPortalsToInspect = [];
 
+      // 第1パス: 全ポータルをルールベース探索（高速・LLM 0回）
       for (const portalUrl of portalUrls) {
         try {
           const portal = await fetchHtml(portalUrl, electionCfg.parser?.encoding);
           fetchedAny = true;
+          const prevHash = prevReport?.portal_hashes?.[portalUrl] || null;
+          portalHashes[portalUrl] = portal.hash;
+
           const discovered = discoverResultLink(
             portal.html,
             portal.finalUrl,
@@ -1138,19 +1450,20 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
             electionCfg.exclude_link_keywords || []
           );
           if (discovered) {
-            targetUrl = discovered.url;
-            console.log(`[${electionCfg.id}] 速報リンク検出 (${portalUrl}): ${discovered.text} -> ${targetUrl}`);
-            break;
+            console.log(`[${electionCfg.id}] 速報リンク検出 (${portalUrl}): ${discovered.text} -> ${discovered.url}`);
+            return { url: discovered.url, pdfLabel: isPdfUrl(discovered.url) ? discovered.text : null };
           }
           if (!fallbackDirectPdf) {
-            const directPdf = discoverLatestPdfLink(
-              portal.html,
-              portal.finalUrl,
-              electionCfg.pdf_link_keywords || ['開票速報', '開票結果']
-            );
+            const directPdf = discoverLatestPdfLink(portal.html, portal.finalUrl, pdfKeywords);
             if (directPdf) {
               fallbackDirectPdf = { portalUrl: portal.finalUrl, pdf: directPdf };
             }
+          }
+          // ガード2: 開票前待機中でHTMLハッシュ未変更ならAIリンク選択をスキップ
+          const unchangedPreCount =
+            !force && prevReport?.status === 'pre_count' && prevHash && prevHash === portal.hash;
+          if (!unchangedPreCount && process.env.GEMINI_API_KEY) {
+            aiPortalsToInspect.push({ portalUrl: portal.finalUrl, html: portal.html });
           }
         } catch (portalErr) {
           lastPortalErr = portalErr;
@@ -1158,28 +1471,135 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
         }
       }
 
-      if (!targetUrl) {
-        if (fallbackDirectPdf) {
-          targetUrl = fallbackDirectPdf.portalUrl;
-          console.log(
-            `[${electionCfg.id}] ポータル直下のPDF検出: ${fallbackDirectPdf.pdf.text} -> ${fallbackDirectPdf.pdf.url}`
+      if (fallbackDirectPdf) {
+        console.log(
+          `[${electionCfg.id}] ポータル直下のPDF検出: ${fallbackDirectPdf.pdf.text} -> ${fallbackDirectPdf.pdf.url}`
+        );
+        return { url: fallbackDirectPdf.portalUrl, pdfLabel: null };
+      }
+
+      // 第2パス: ルール未検出時のみ AIリンク選択（最大2ホップまで）
+      for (const item of aiPortalsToInspect) {
+        const aiHit = await discoverResultLinkWithAi(item.html, item.portalUrl, electionCfg);
+        if (!aiHit) continue;
+        if (aiHit.linkType === 'result_pdf' || isPdfUrl(aiHit.url)) {
+          return { url: aiHit.url, pdfLabel: aiHit.text };
+        }
+        if (aiHit.linkType === 'result_page') {
+          return { url: aiHit.url, pdfLabel: null };
+        }
+        if (aiHit.linkType === 'hub_page') {
+          aiHubCandidates.push(aiHit);
+        }
+      }
+
+      // 最大2ホップ: AIが選んだハブページを1段だけ辿る
+      for (const hub of aiHubCandidates) {
+        try {
+          const hubPage = await fetchHtml(hub.url, electionCfg.parser?.encoding);
+          const hubDisc = discoverResultLink(
+            hubPage.html,
+            hubPage.finalUrl,
+            electionCfg.discover_link_keywords,
+            electionCfg.exclude_link_keywords || []
           );
-        } else if (fetchedAny) {
-          // まだ速報リンクが出ていない（開票前）
-          return buildElectionReport(electionCfg, {
-            status: 'pre_count',
-            progressPct: 0,
-            officialUpdatedAt: '開票速報ページ未公開',
-            sourceUrl: electionCfg.portal_url || portalUrls[0],
-          });
-        } else {
-          throw lastPortalErr || new Error('ポータルページの取得に失敗しました');
+          if (hubDisc) {
+            console.log(`[${electionCfg.id}] 2ホップ先で速報リンク検出 (${hub.url}): ${hubDisc.text} -> ${hubDisc.url}`);
+            return { url: hubDisc.url, pdfLabel: isPdfUrl(hubDisc.url) ? hubDisc.text : null };
+          }
+          const hubPdf = discoverLatestPdfLink(hubPage.html, hubPage.finalUrl, pdfKeywords);
+          if (hubPdf) {
+            console.log(`[${electionCfg.id}] 2ホップ先でPDF検出 (${hub.url}): ${hubPdf.text} -> ${hubPdf.url}`);
+            return { url: hubPage.finalUrl, pdfLabel: null };
+          }
+          const hubAiHit = await discoverResultLinkWithAi(hubPage.html, hubPage.finalUrl, electionCfg);
+          if (hubAiHit && (hubAiHit.linkType === 'result_pdf' || hubAiHit.linkType === 'result_page' || isPdfUrl(hubAiHit.url))) {
+            return { url: hubAiHit.url, pdfLabel: isPdfUrl(hubAiHit.url) ? hubAiHit.text : null };
+          }
+        } catch (hubErr) {
+          console.warn(`[${electionCfg.id}] 2ホップ先取得失敗 (${hub.url}): ${hubErr.message}`);
+        }
+      }
+
+      if (fetchedAny) return { preCount: true, sourceUrl: electionCfg.portal_url || portalUrls[0] };
+      throw lastPortalErr || new Error('ポータルページの取得に失敗しました');
+    };
+
+    // 1. results_url 未設定なら入口ページ群から最新速報リンクを自動探索
+    if (!targetUrl) {
+      const res = await discoverFromPortals();
+      if (res?.preCount) {
+        return buildElectionReport(electionCfg, {
+          status: 'pre_count',
+          progressPct: 0,
+          officialUpdatedAt: '開票速報ページ未公開',
+          sourceUrl: res.sourceUrl,
+          portalHashes,
+        });
+      }
+      if (res?.url) {
+        targetUrl = res.url;
+        discoveredResultUrl = res.url;
+        discoveredPdfLabel = res.pdfLabel || null;
+      }
+    }
+
+    // 1.5. PDF直リンクが返った場合は fetchHtml を通さず直接 PDF 解析へ進む
+    if (isPdfUrl(targetUrl)) {
+      console.log(`[${electionCfg.id}] PDF直リンクを直接解析: ${targetUrl}`);
+      try {
+        return await collectFromPdfUrl(
+          targetUrl,
+          discoveredPdfLabel || '開票結果PDF',
+          electionCfg,
+          prevReport,
+          { force, portalHashes, discoveredResultUrl }
+        );
+      } catch (pdfErr) {
+        if (!usedStickyUrl) throw pdfErr;
+        console.warn(`[${electionCfg.id}] 固定URL(PDF)の取得失敗のため再探索: ${pdfErr.message}`);
+        usedStickyUrl = false;
+        const rediscovered = await discoverFromPortals();
+        if (!rediscovered || rediscovered.preCount || !rediscovered.url) throw pdfErr;
+        targetUrl = rediscovered.url;
+        discoveredResultUrl = rediscovered.url;
+        discoveredPdfLabel = rediscovered.pdfLabel || null;
+        if (isPdfUrl(targetUrl)) {
+          return await collectFromPdfUrl(
+            targetUrl,
+            discoveredPdfLabel || '開票結果PDF',
+            electionCfg,
+            prevReport,
+            { force, portalHashes, discoveredResultUrl }
+          );
         }
       }
     }
 
-    // 2. 速報ページを取得（差分検知: すでに開票中/確定のHTMLデータ取得済み時のみスキップ）
-    const fetched = await fetchHtml(targetUrl, electionCfg.parser?.encoding);
+    // 2. 速報HTMLページを取得（固定URL取得失敗時は1回だけポータル再探索）
+    let fetched;
+    try {
+      fetched = await fetchHtml(targetUrl, electionCfg.parser?.encoding);
+    } catch (fetchErr) {
+      if (!usedStickyUrl) throw fetchErr;
+      console.warn(`[${electionCfg.id}] 固定URLの取得失敗のため再探索: ${fetchErr.message}`);
+      usedStickyUrl = false;
+      const rediscovered = await discoverFromPortals();
+      if (!rediscovered || rediscovered.preCount || !rediscovered.url) throw fetchErr;
+      targetUrl = rediscovered.url;
+      discoveredResultUrl = rediscovered.url;
+      if (isPdfUrl(targetUrl)) {
+        return await collectFromPdfUrl(
+          targetUrl,
+          rediscovered.pdfLabel || '開票結果PDF',
+          electionCfg,
+          prevReport,
+          { force, portalHashes, discoveredResultUrl }
+        );
+      }
+      fetched = await fetchHtml(targetUrl, electionCfg.parser?.encoding);
+    }
+
     if (
       !force &&
       prevReport &&
@@ -1189,6 +1609,8 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
       console.log(`[${electionCfg.id}] 変更なし（スキップ）`);
       return {
         ...prevReport,
+        ...(discoveredResultUrl ? { discovered_result_url: discoveredResultUrl } : {}),
+        ...(Object.keys(portalHashes).length > 0 ? { portal_hashes: portalHashes } : {}),
         fetched_at: new Date().toISOString(),
       };
     }
@@ -1198,71 +1620,59 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
     const candidates = parseCandidatesFromTables(tables, electionCfg.parser);
     const meta = parseMetadataFromHtml(fetched.html, electionCfg.parser);
 
-    // 4. HTMLテーブルが空なら、ページ内の最新「開票速報PDF」または非テーブルHTMLをGemini解析
+    // 4. HTMLテーブルが空なら、ページ内の最新「開票速報PDF」（ルール -> AI）または非テーブルHTMLをGemini解析
     if (candidates.length === 0) {
-      const pdfLink = discoverLatestPdfLink(
-        fetched.html,
-        fetched.finalUrl,
-        electionCfg.pdf_link_keywords || ['開票速報', '開票結果']
-      );
+      const pdfKeywords = electionCfg.pdf_link_keywords || DEFAULT_PDF_KEYWORDS;
+      let pdfLink = discoverLatestPdfLink(fetched.html, fetched.finalUrl, pdfKeywords);
+
+      const unchangedPreCountPage =
+        !force && prevReport && prevReport.source_hash === fetched.hash && prevReport.status === 'pre_count';
+
+      if (!pdfLink && !unchangedPreCountPage && process.env.GEMINI_API_KEY) {
+        pdfLink = await discoverPdfLinkWithAi(fetched.html, fetched.finalUrl, electionCfg);
+      }
 
       if (pdfLink) {
         console.log(`[${electionCfg.id}] 開票速報PDF検出: ${pdfLink.text} -> ${pdfLink.url}`);
-        const pdf = await fetchBinary(pdfLink.url);
+        return await collectFromPdfUrl(
+          pdfLink.url,
+          pdfLink.text,
+          electionCfg,
+          prevReport,
+          { force, portalHashes, discoveredResultUrl }
+        );
+      }
 
-        if (!force && prevReport && prevReport.source_hash === pdf.hash && prevReport.status !== 'error') {
-          console.log(`[${electionCfg.id}] PDF変更なし（Gemini呼出スキップ）`);
-          return {
-            ...prevReport,
-            fetched_at: new Date().toISOString(),
-          };
-        }
+      if (unchangedPreCountPage) {
+        console.log(`[${electionCfg.id}] 変更なし・開票前（スキップ）`);
+        return {
+          ...prevReport,
+          ...(Object.keys(portalHashes).length > 0 ? { portal_hashes: portalHashes } : {}),
+          fetched_at: new Date().toISOString(),
+        };
+      }
 
-        const pdfData = await parsePdfWithGemini(pdf.buf, electionCfg);
-        if (pdfData.candidates.length > 0) {
-          return finalizeGeminiReport(
-            electionCfg,
-            pdfData,
-            {
-              officialUpdatedAt: pdfLink.text,
-              sourceUrl: pdf.finalUrl,
-              sourceHash: pdf.hash,
-            },
-            prevReport,
-            'PDF解析'
-          );
-        }
-      } else {
-        if (!force && prevReport && prevReport.source_hash === fetched.hash && prevReport.status === 'pre_count') {
-          console.log(`[${electionCfg.id}] 変更なし・開票前（スキップ）`);
-          return {
-            ...prevReport,
-            fetched_at: new Date().toISOString(),
-          };
-        }
-        if (
-          process.env.GEMINI_API_KEY &&
-          !hasCandidateTableHeader(tables, electionCfg.parser) &&
-          hasHtmlCountingSignals(fetched.html, electionCfg)
-        ) {
-          console.log(`[${electionCfg.id}] 非テーブルHTMLの開票速報を検知 -> Gemini HTML解析を実行`);
-          const gemData = await parseHtmlWithGemini(fetched.html, electionCfg, 'HTMLテーブル未検出');
-          if (gemData.candidates.length > 0) {
-            return finalizeGeminiReport(
-              electionCfg,
-              gemData,
-              {
-                progressPct: meta.progressPct,
-                totalVotesCast: meta.totalVotesCast,
-                officialUpdatedAt: meta.officialUpdatedAt,
-                sourceUrl: fetched.finalUrl,
-                sourceHash: fetched.hash,
-              },
-              prevReport,
-              'Gemini HTML解析'
-            );
-          }
-        }
+      if (
+        process.env.GEMINI_API_KEY &&
+        !hasCandidateTableHeader(tables, electionCfg.parser) &&
+        hasHtmlCountingSignals(fetched.html, electionCfg)
+      ) {
+        console.log(`[${electionCfg.id}] 非テーブルHTMLの開票速報を検知 -> Gemini HTML解析を実行`);
+        return await runGeminiWithEscalation(
+          (tier) => parseHtmlWithGemini(fetched.html, electionCfg, 'HTMLテーブル未検出', tier),
+          electionCfg,
+          {
+            progressPct: meta.progressPct,
+            totalVotesCast: meta.totalVotesCast,
+            officialUpdatedAt: meta.officialUpdatedAt,
+            sourceUrl: fetched.finalUrl,
+            sourceHash: fetched.hash,
+            discoveredResultUrl,
+            portalHashes,
+          },
+          prevReport,
+          'Gemini HTML解析'
+        );
       }
 
       return buildElectionReport(electionCfg, {
@@ -1272,10 +1682,12 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
         officialUpdatedAt: meta.officialUpdatedAt || '開票データ待機中',
         sourceUrl: fetched.finalUrl,
         sourceHash: fetched.hash,
+        discoveredResultUrl,
+        portalHashes,
       });
     }
 
-    // 5. HTMLテーブルが取得できた場合：0票待機判定 ＋ 誤報ガード ＋ 異常時のGeminiフォールバック
+    // 5. HTMLテーブルが取得できた場合：0票待機判定 ＋ 誤報ガード ＋ 異常時のGeminiフォールバック（2段階エスカレーション）
     const countedVotes = candidates.reduce((sum, c) => sum + c.votes, 0);
     if (countedVotes === 0 && (meta.progressPct === null || meta.progressPct === 0)) {
       return buildElectionReport(electionCfg, {
@@ -1285,6 +1697,8 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
         officialUpdatedAt: meta.officialUpdatedAt || '開票開始前（0票表示）',
         sourceUrl: fetched.finalUrl,
         sourceHash: fetched.hash,
+        discoveredResultUrl,
+        portalHashes,
       });
     }
 
@@ -1293,24 +1707,20 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
       console.warn(`[${electionCfg.id}] HTML表の異常値を検知 (${sanity.reasons.join(' / ')})`);
       if (process.env.GEMINI_API_KEY) {
         console.log(`[${electionCfg.id}] Gemini HTMLフォールバックを実行します`);
-        const gemData = await parseHtmlWithGemini(fetched.html, electionCfg, sanity.reasons.join('; '));
-        if (gemData.candidates.length > 0) {
-          return finalizeGeminiReport(
-            electionCfg,
-            gemData,
-            {
-              progressPct: meta.progressPct,
-              totalVotesCast: meta.totalVotesCast,
-              officialUpdatedAt: meta.officialUpdatedAt,
-              sourceUrl: fetched.finalUrl,
-              sourceHash: fetched.hash,
-            },
-            prevReport,
-            'Gemini HTMLフォールバック'
-          );
-        }
-        throw new Error(
-          `異常値検知により誤報をブロックしました（Gemini再解析で候補抽出0名）: ${sanity.reasons.join(' / ')}`
+        return await runGeminiWithEscalation(
+          (tier) => parseHtmlWithGemini(fetched.html, electionCfg, sanity.reasons.join('; '), tier),
+          electionCfg,
+          {
+            progressPct: meta.progressPct,
+            totalVotesCast: meta.totalVotesCast,
+            officialUpdatedAt: meta.officialUpdatedAt,
+            sourceUrl: fetched.finalUrl,
+            sourceHash: fetched.hash,
+            discoveredResultUrl,
+            portalHashes,
+          },
+          prevReport,
+          'Gemini HTMLフォールバック'
         );
       }
       throw new Error(`異常値検知により誤報をブロックしました: ${sanity.reasons.join(' / ')}`);
@@ -1329,12 +1739,13 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
       officialUpdatedAt: meta.officialUpdatedAt,
       sourceUrl: fetched.finalUrl,
       sourceHash: fetched.hash,
+      discoveredResultUrl,
+      portalHashes,
       status,
     });
   } catch (err) {
     console.error(`[${electionCfg.id}] 取得エラー: ${err.message}`);
     if (prevReport && prevReport.watched_summaries?.some((w) => w.found)) {
-      // 前回データが有効なら画面を壊さず前回値＋エラー注記を保持
       return {
         ...prevReport,
         status: 'error',
@@ -1346,6 +1757,7 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
       status: 'error',
       errorMessage: err.message,
       sourceUrl: targetUrl || electionCfg.portal_url,
+      portalHashes,
     });
   }
 }
@@ -1400,8 +1812,10 @@ async function main() {
 
 export {
   resolvePortalUrls,
+  isPdfUrl,
   discoverResultLink,
   discoverLatestPdfLink,
+  extractElectionLinksForAi,
   extractTables,
   hasCandidateTableHeader,
   parseCandidatesFromTables,
@@ -1409,6 +1823,7 @@ export {
   validateExtractionSanity,
   extractCompactHtmlForLlm,
   hasHtmlCountingSignals,
+  collectSingleElection,
 };
 
 const normalizeExecPath = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
