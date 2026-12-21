@@ -609,6 +609,107 @@ test('Akune non-standard final column header extracts all 3 candidates directly'
   assert.equal(meta.isFinal, true);
 });
 
+// 19. 八街市: 「開票結果」見出しを「開票状況 22時30分現在」より優先し、市長選/市議補選を正確に分離
+test('Yachimata prefers 開票結果 heading over 22:30 status and separates mayor vs by-election PDFs', () => {
+  const yachimataHtml = `
+    <html><body>
+      <h2>令和8年八街市長選挙及び八街市議会議員補欠選挙投開票結果</h2>
+      <h2>開票状況</h2>
+      <ul>
+        <li>22時現在 <a href="/uploaded/attachment/28754.pdf">市長選挙 [PDFファイル／22KB]</a></li>
+        <li><a href="/uploaded/attachment/28755.pdf">市議会議員補欠選挙 [PDFファイル／25KB]</a></li>
+        <li>22時30分現在 <a href="/uploaded/attachment/28756.pdf">市議会議員補欠選挙 [PDFファイル／25KB]</a></li>
+      </ul>
+      <h2>開票結果</h2>
+      <ul>
+        <li><a href="/uploaded/attachment/28757.pdf">市長選挙 [PDFファイル／26KB]</a></li>
+        <li><a href="/uploaded/attachment/28758.pdf">市議会議員補欠選挙 [PDFファイル／29KB]</a></li>
+      </ul>
+    </body></html>
+  `;
+  const mayorPdf = discoverLatestPdfLink(
+    yachimataHtml,
+    'https://www.city.yachimata.lg.jp/site/senkan/66049.html',
+    undefined,
+    '八街市長選挙'
+  );
+  assert.equal(mayorPdf?.url, 'https://www.city.yachimata.lg.jp/uploaded/attachment/28757.pdf');
+
+  const byElectionPdf = discoverLatestPdfLink(
+    yachimataHtml,
+    'https://www.city.yachimata.lg.jp/site/senkan/66049.html',
+    undefined,
+    '八街市議会議員補欠選挙'
+  );
+  assert.equal(byElectionPdf?.url, 'https://www.city.yachimata.lg.jp/uploaded/attachment/28758.pdf');
+});
+
+// 20. 松山市: 同ページの愛媛県知事選PDFと松山市長選PDFを正確に分離
+test('Matsuyama separates governor and mayor PDFs on the same result page', () => {
+  const matsuyamaHtml = `
+    <html><body>
+      <ul>
+        <li><a href="/20261115kekka.files/20261115result_chiji.pdf">愛媛県知事選挙 投・開票結果（PDF：201KB）</a></li>
+        <li><a href="/20261115kekka.files/20261115result_shicho.pdf">松山市長選挙 投・開票結果（PDF：203KB）</a></li>
+      </ul>
+    </body></html>
+  `;
+  const govPdf = discoverLatestPdfLink(
+    matsuyamaHtml,
+    'https://www.city.matsuyama.ehime.jp/shisei/senkyo/senkyodata/senkyokekka/20261115kekka.html',
+    undefined,
+    '愛媛県知事選挙'
+  );
+  assert.equal(
+    govPdf?.url,
+    'https://www.city.matsuyama.ehime.jp/20261115kekka.files/20261115result_chiji.pdf'
+  );
+
+  const mayorPdf = discoverLatestPdfLink(
+    matsuyamaHtml,
+    'https://www.city.matsuyama.ehime.jp/shisei/senkyo/senkyodata/senkyokekka/20261115kekka.html',
+    undefined,
+    '松山市長選挙'
+  );
+  assert.equal(
+    mayorPdf?.url,
+    'https://www.city.matsuyama.ehime.jp/20261115kekka.files/20261115result_shicho.pdf'
+  );
+});
+
+// 21. 小竹町: 拡張子なし .ashx PDFリンク（&amp; デコード含む）を検出・選挙種別分離
+test('Kotake discovers extensionless .ashx PDF links with decoded query strings', () => {
+  const kotakeHtml = `
+    <html><body>
+      <a href="/common/UploadFileOutput.ashx?c_id=3&amp;id=4271&amp;sub_id=3&amp;flid=12770">小竹町長選挙開票結果（PDF：25.6キロバイト）</a>
+      <a href="/common/UploadFileOutput.ashx?c_id=3&amp;id=4271&amp;sub_id=2&amp;flid=12769">小竹町議会議員一般選挙開票結果（PDF：36.8キロバイト）</a>
+    </body></html>
+  `;
+  const councilPdf = discoverLatestPdfLink(
+    kotakeHtml,
+    'https://town.kotake.lg.jp/hpkiji/pub/detail.aspx?c_id=3&type=top&id=4271',
+    undefined,
+    '小竹町議会議員一般選挙'
+  );
+  assert.equal(
+    councilPdf?.url,
+    'https://town.kotake.lg.jp/common/UploadFileOutput.ashx?c_id=3&id=4271&sub_id=2&flid=12769'
+  );
+});
+
+// 22. 確定表記バリエーション（結了（21時48分） / 時刻なし 開票結果（確定）＋後続立候補者一覧）
+test('parseMetadataFromHtml recognizes 結了 and timeless 開票結果（確定） as final', () => {
+  const kotakeMeta = parseMetadataFromHtml('<p>小竹町長選挙 結了（21時48分）</p>');
+  assert.equal(kotakeMeta.officialUpdatedAt, '21時48分');
+  assert.equal(kotakeMeta.isFinal, true);
+
+  const tsubetsuMeta = parseMetadataFromHtml(
+    '<h2>開票結果（確定）</h2><p>立候補者一覧 8時30分現在</p>'
+  );
+  assert.equal(tsubetsuMeta.officialUpdatedAt, '確定');
+  assert.equal(tsubetsuMeta.isFinal, true);
+});
+
 // 18. 丸森町: 「期日前投票者数 2,086」を誤マッチせず「投票総数 6,147」で誤報ガード通過
 test('Marumori metadata prefers 投票総数 over 期日前投票者数 and passes sanity guard', () => {
   const marumoriHtml = `

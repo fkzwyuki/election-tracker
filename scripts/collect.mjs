@@ -191,21 +191,63 @@ function extractTimeSortKey(text) {
 
 const DEFAULT_PDF_KEYWORDS = ['開票速報', '開票結果', '開票状況', '確定速報'];
 
-function discoverLatestPdfLink(html, baseUrl, keywords = DEFAULT_PDF_KEYWORDS) {
+function isPdfLinkAnchor(rawHref, text) {
+  const decodedHref = decodeHtmlEntities(String(rawHref || '')).trim();
+  if (isPdfUrl(decodedHref)) return true;
+  if (
+    /(?:pdf|ＰＤＦ)/i.test(String(text || '')) &&
+    /(?:UploadFileOutput|download|file|attach|getfile|\.ashx|\.php|\.aspx|\?)/i.test(decodedHref)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function detectElectionKinds(str) {
+  const text = String(str || '');
+  const kinds = new Set();
+  if (/補欠/.test(text)) kinds.add('byelection');
+  if (/知事/.test(text)) kinds.add('governor');
+  if (/(?:都|道|府|県)議/.test(text)) kinds.add('pref_assembly');
+  if (/(?:市長|町長|村長|区長)/.test(text)) kinds.add('mayor');
+  if (/(?:市議|町議|村議|区議)/.test(text) && !/補欠/.test(text)) kinds.add('council');
+  return kinds;
+}
+
+function scoreElectionKindMatch(electionName, anchorText, fallbackContext = '') {
+  if (!electionName) return 0;
+  const targetKinds = detectElectionKinds(electionName);
+  if (targetKinds.size === 0) return 0;
+
+  let linkKinds = detectElectionKinds(anchorText);
+  if (linkKinds.size === 0 && fallbackContext) {
+    linkKinds = detectElectionKinds(fallbackContext);
+  }
+  if (linkKinds.size === 0) return 0;
+
+  for (const k of targetKinds) {
+    if (linkKinds.has(k)) return 2;
+  }
+  return -2;
+}
+
+function discoverLatestPdfLink(html, baseUrl, keywords = DEFAULT_PDF_KEYWORDS, electionName = '') {
   const headings = [...html.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi)].map((hm) => ({
     index: hm.index,
     text: stripTags(hm[1]),
   }));
   const genericTimeKws = new Set(['現在', '確定', '最終']);
 
-  const linkRegex = /<a\s+[^>]*href=["']([^"']+\.pdf(?:\?[^"']*)?)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const linkRegex = /<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   const hits = [];
   let m;
   let order = 0;
   while ((m = linkRegex.exec(html)) !== null) {
     order += 1;
-    const href = m[1].trim();
+    const rawHref = m[1].trim();
     const text = stripTags(m[2]);
+    if (!isPdfLinkAnchor(rawHref, text)) continue;
+    const href = decodeHtmlEntities(rawHref).trim();
 
     let nearestHeading = '';
     for (let i = headings.length - 1; i >= 0; i--) {
@@ -243,10 +285,16 @@ function discoverLatestPdfLink(html, baseUrl, keywords = DEFAULT_PDF_KEYWORDS) {
     const contextText = stripTags(blockSlice);
     const timeKey = extractTimeSortKey(`${contextText} ${text}`);
     const contextTimeMatch = normalizeText(contextText).match(
-      /(最終|確定|[0-9]{1,2}\s*(?:時|:)\s*[0-9]{1,2}分?(?:\s*(?:現在|確定))?)/
+      /(最終|確定|結了|[0-9]{1,2}\s*(?:時|:)\s*[0-9]{1,2}分?(?:\s*(?:現在|確定|結了))?)/
     );
     const displayText =
       extractTimeSortKey(text) === 0 && contextTimeMatch ? `${contextTimeMatch[1]} ${text}` : text;
+
+    const headingIsFinal =
+      /(?:開票結果|確定|最終|結了)/.test(nearestHeading) && !/開票状況|中間/.test(nearestHeading);
+    const linkIsFinal = /(?:確定|最終|結了|開票結果)/.test(`${contextText} ${text}`);
+    const finalRank = headingIsFinal || linkIsFinal ? 1 : 0;
+    const electionMatch = scoreElectionKindMatch(electionName, text, `${nearestHeading} ${contextText}`);
 
     try {
       const resolved = new URL(href, baseUrl).toString();
@@ -254,6 +302,8 @@ function discoverLatestPdfLink(html, baseUrl, keywords = DEFAULT_PDF_KEYWORDS) {
         url: resolved,
         text: displayText,
         timeKey,
+        finalRank,
+        electionMatch,
         order,
       });
     } catch {
@@ -261,8 +311,16 @@ function discoverLatestPdfLink(html, baseUrl, keywords = DEFAULT_PDF_KEYWORDS) {
     }
   }
   if (hits.length === 0) return null;
-  hits.sort((a, b) => b.timeKey - a.timeKey || b.order - a.order);
-  return hits[0];
+  const nonMismatched = hits.filter((h) => h.electionMatch >= 0);
+  const pool = nonMismatched.length > 0 ? nonMismatched : hits;
+  pool.sort(
+    (a, b) =>
+      b.electionMatch - a.electionMatch ||
+      b.finalRank - a.finalRank ||
+      b.timeKey - a.timeKey ||
+      b.order - a.order
+  );
+  return pool[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -279,7 +337,7 @@ async function fetchBinary(url) {
   }
   const buf = Buffer.from(await res.arrayBuffer());
   const hash = crypto.createHash('sha256').update(buf).digest('hex');
-  return { buf, hash, finalUrl: res.url };
+  return { buf, hash, finalUrl: res.url, contentType: res.headers.get('content-type') || '' };
 }
 
 async function discoverAvailableFlashModels(apiKey) {
@@ -509,8 +567,9 @@ function extractElectionLinksForAi(html, baseUrl, options = {}) {
   const seen = new Set();
   let m;
   while ((m = linkRegex.exec(html)) !== null) {
-    const href = m[1].trim();
-    if (!href || href.startsWith('#') || href.startsWith('javascript:') || href.startsWith('mailto:')) continue;
+    const rawHref = m[1].trim();
+    if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || rawHref.startsWith('mailto:')) continue;
+    const href = decodeHtmlEntities(rawHref).trim();
     const text = stripTags(m[2]);
     if (!text) continue;
     let abs = '';
@@ -522,7 +581,7 @@ function extractElectionLinksForAi(html, baseUrl, options = {}) {
       continue;
     }
     if (pdfOnly) {
-      if (!isPdfUrl(abs)) continue;
+      if (!isPdfLinkAnchor(rawHref, text)) continue;
     } else if (!/開票|速報|結果|選挙|知事|市長|町長|村長|市議|町議|村議|確定|現在|pdf/i.test(`${text} ${href}`)) {
       continue;
     }
@@ -886,11 +945,16 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
     matchNonPrefixVotes(secondaryTotalVotesRe);
 
   const finalTimeMatch = plainText.match(
-    /(?:確定時刻|確定)[：:\s]*((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)|((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)\s*確定/
+    /(?:確定時刻|確定|結了)[：:\s（(]*((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)|((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)\s*(?:確定|結了)/
   );
+  const hasFinalHeading = /(?:開票結果|開票速報)\s*[（(【\[]\s*(?:確定|最終|結了)\s*[）)】\]]/.test(plainText);
   const kaihyoIdx = plainText.indexOf('開票状況') !== -1 ? plainText.indexOf('開票状況') : plainText.indexOf('開票');
-  const kaihyoSlice = kaihyoIdx !== -1 ? plainText.slice(kaihyoIdx) : plainText;
-  const defaultUpdatedAtRe = /((?:午前|午後)?(?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\s*(?:現在|確定)/;
+  let kaihyoSlice = kaihyoIdx !== -1 ? plainText.slice(kaihyoIdx) : plainText;
+  const candidateListIdx = kaihyoSlice.search(/立候補(?:届出|者一覧)/);
+  if (candidateListIdx > 0) {
+    kaihyoSlice = kaihyoSlice.slice(0, candidateListIdx);
+  }
+  const defaultUpdatedAtRe = /((?:午前|午後)?(?:[0-9]{1,2}時[0-9]{1,2}分)|(?:[0-9]{1,2}:[0-9]{2}))\s*(?:現在|確定|結了)/;
   const cfgUpdatedAtRe = parserCfg.updated_at_regex
     ? new RegExp(parserCfg.updated_at_regex)
     : defaultUpdatedAtRe;
@@ -898,10 +962,16 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
     finalTimeMatch ||
     kaihyoSlice.match(cfgUpdatedAtRe) ||
     kaihyoSlice.match(defaultUpdatedAtRe) ||
-    plainText.match(cfgUpdatedAtRe) ||
-    plainText.match(defaultUpdatedAtRe);
-  const officialUpdatedAt = updatedAtMatch ? updatedAtMatch[1] || updatedAtMatch[2] || null : null;
-  const isFinal = Boolean(finalTimeMatch) || Boolean(updatedAtMatch && /確定/.test(updatedAtMatch[0]));
+    (hasFinalHeading ? null : plainText.match(cfgUpdatedAtRe) || plainText.match(defaultUpdatedAtRe));
+  const officialUpdatedAt = updatedAtMatch
+    ? updatedAtMatch[1] || updatedAtMatch[2] || null
+    : hasFinalHeading
+      ? '確定'
+      : null;
+  const isFinal =
+    Boolean(finalTimeMatch) ||
+    Boolean(updatedAtMatch && /(?:確定|結了)/.test(updatedAtMatch[0])) ||
+    hasFinalHeading;
 
   return { progressPct, totalVotesCast, officialUpdatedAt, isFinal };
 }
@@ -1318,7 +1388,8 @@ function finalizeGeminiReport(electionCfg, gemData, fallback, prevReport, label)
   });
 }
 
-async function runGeminiWithEscalation(runnerFn, electionCfg, fallbackMeta, prevReport, label) {
+async function runGeminiWithEscalation(runnerFn, electionCfg, fallbackMeta, prevReport, label, options = {}) {
+  const { allowEscalation = true } = options;
   let fastErr = null;
   try {
     const fastData = await runnerFn('fast');
@@ -1335,10 +1406,16 @@ async function runGeminiWithEscalation(runnerFn, electionCfg, fallbackMeta, prev
         return finalizeGeminiReport(electionCfg, fastData, fallbackMeta, prevReport, label);
       }
       fastErr = `異常値 (${sanity.reasons.join(' / ')})`;
+      if (!allowEscalation && sanity.reasons.some((r) => r.includes('注目候補'))) {
+        throw new Error(`別選挙の可能性（再選択優先）: ${fastErr}`);
+      }
     } else {
       fastErr = '候補抽出0名';
     }
   } catch (e) {
+    if (!allowEscalation && e.message.includes('別選挙の可能性（再選択優先）')) {
+      throw e;
+    }
     fastErr = e.message;
   }
 
@@ -1351,8 +1428,11 @@ async function runGeminiWithEscalation(runnerFn, electionCfg, fallbackMeta, prev
 }
 
 async function collectFromPdfUrl(pdfUrl, pdfLabel, electionCfg, prevReport, ctx = {}) {
-  const { force = false, portalHashes = null, discoveredResultUrl = null } = ctx;
+  const { force = false, portalHashes = null, discoveredResultUrl = null, allowEscalation = true } = ctx;
   const pdf = await fetchBinary(pdfUrl);
+  if (pdf.buf.subarray(0, 5).toString('latin1') !== '%PDF-' && !/pdf/i.test(pdf.contentType || '')) {
+    throw new Error(`PDF形式ではない応答を受信しました (${pdf.contentType || 'unknown'}: ${pdf.finalUrl})`);
+  }
 
   if (!force && prevReport && prevReport.source_hash === pdf.hash && prevReport.status !== 'error') {
     console.log(`[${electionCfg.id}] PDF変更なし（Gemini呼出スキップ）`);
@@ -1375,7 +1455,8 @@ async function collectFromPdfUrl(pdfUrl, pdfLabel, electionCfg, prevReport, ctx 
       portalHashes,
     },
     prevReport,
-    'PDF解析'
+    'PDF解析',
+    { allowEscalation }
   );
 }
 
@@ -1454,7 +1535,7 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
             return { url: discovered.url, pdfLabel: isPdfUrl(discovered.url) ? discovered.text : null };
           }
           if (!fallbackDirectPdf) {
-            const directPdf = discoverLatestPdfLink(portal.html, portal.finalUrl, pdfKeywords);
+            const directPdf = discoverLatestPdfLink(portal.html, portal.finalUrl, pdfKeywords, electionCfg.name);
             if (directPdf) {
               fallbackDirectPdf = { portalUrl: portal.finalUrl, pdf: directPdf };
             }
@@ -1507,7 +1588,7 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
             console.log(`[${electionCfg.id}] 2ホップ先で速報リンク検出 (${hub.url}): ${hubDisc.text} -> ${hubDisc.url}`);
             return { url: hubDisc.url, pdfLabel: isPdfUrl(hubDisc.url) ? hubDisc.text : null };
           }
-          const hubPdf = discoverLatestPdfLink(hubPage.html, hubPage.finalUrl, pdfKeywords);
+          const hubPdf = discoverLatestPdfLink(hubPage.html, hubPage.finalUrl, pdfKeywords, electionCfg.name);
           if (hubPdf) {
             console.log(`[${electionCfg.id}] 2ホップ先でPDF検出 (${hub.url}): ${hubPdf.text} -> ${hubPdf.url}`);
             return { url: hubPage.finalUrl, pdfLabel: null };
@@ -1623,7 +1704,7 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
     // 4. HTMLテーブルが空なら、ページ内の最新「開票速報PDF」（ルール -> AI）または非テーブルHTMLをGemini解析
     if (candidates.length === 0) {
       const pdfKeywords = electionCfg.pdf_link_keywords || DEFAULT_PDF_KEYWORDS;
-      let pdfLink = discoverLatestPdfLink(fetched.html, fetched.finalUrl, pdfKeywords);
+      let pdfLink = discoverLatestPdfLink(fetched.html, fetched.finalUrl, pdfKeywords, electionCfg.name);
 
       const unchangedPreCountPage =
         !force && prevReport && prevReport.source_hash === fetched.hash && prevReport.status === 'pre_count';
@@ -1634,13 +1715,32 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
 
       if (pdfLink) {
         console.log(`[${electionCfg.id}] 開票速報PDF検出: ${pdfLink.text} -> ${pdfLink.url}`);
-        return await collectFromPdfUrl(
-          pdfLink.url,
-          pdfLink.text,
-          electionCfg,
-          prevReport,
-          { force, portalHashes, discoveredResultUrl }
-        );
+        const allPdfs = extractElectionLinksForAi(fetched.html, fetched.finalUrl, { pdfOnly: true, maxLinks: 60 });
+        const canRepickPdf = Boolean(process.env.GEMINI_API_KEY && allPdfs.length >= 2);
+        try {
+          return await collectFromPdfUrl(
+            pdfLink.url,
+            pdfLink.text,
+            electionCfg,
+            prevReport,
+            { force, portalHashes, discoveredResultUrl, allowEscalation: !canRepickPdf }
+          );
+        } catch (pdfErr) {
+          if (canRepickPdf && pdfErr.message.includes('別選挙の可能性（再選択優先）')) {
+            console.warn(`[${electionCfg.id}] ルール選択PDFが別選挙のためAIで再選択します`);
+            const aiPdf = await discoverPdfLinkWithAi(fetched.html, fetched.finalUrl, electionCfg);
+            if (aiPdf && aiPdf.url !== pdfLink.url) {
+              return await collectFromPdfUrl(
+                aiPdf.url,
+                aiPdf.text,
+                electionCfg,
+                prevReport,
+                { force, portalHashes, discoveredResultUrl, allowEscalation: true }
+              );
+            }
+          }
+          throw pdfErr;
+        }
       }
 
       if (unchangedPreCountPage) {
@@ -1705,6 +1805,25 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
     const sanity = validateExtractionSanity(candidates, meta, electionCfg, prevReport);
     if (!sanity.ok) {
       console.warn(`[${electionCfg.id}] HTML表の異常値を検知 (${sanity.reasons.join(' / ')})`);
+      // 複数選挙混在ページ（例: 町長HTML表＋町議PDF）対策: HTMLフォールバック前に別選挙向けPDFを先に探索
+      const maybeOtherElection = sanity.reasons.some((r) => /注目候補|定数|半分未満/.test(r));
+      if (maybeOtherElection) {
+        const pdfKeywords = electionCfg.pdf_link_keywords || DEFAULT_PDF_KEYWORDS;
+        let altPdf = discoverLatestPdfLink(fetched.html, fetched.finalUrl, pdfKeywords, electionCfg.name);
+        if (!altPdf && process.env.GEMINI_API_KEY) {
+          altPdf = await discoverPdfLinkWithAi(fetched.html, fetched.finalUrl, electionCfg);
+        }
+        if (altPdf) {
+          console.log(`[${electionCfg.id}] 同一ページの別選挙向けPDFを検出して優先解析: ${altPdf.text} -> ${altPdf.url}`);
+          return await collectFromPdfUrl(
+            altPdf.url,
+            altPdf.text,
+            electionCfg,
+            prevReport,
+            { force, portalHashes, discoveredResultUrl }
+          );
+        }
+      }
       if (process.env.GEMINI_API_KEY) {
         console.log(`[${electionCfg.id}] Gemini HTMLフォールバックを実行します`);
         return await runGeminiWithEscalation(
@@ -1813,6 +1932,8 @@ async function main() {
 export {
   resolvePortalUrls,
   isPdfUrl,
+  isPdfLinkAnchor,
+  scoreElectionKindMatch,
   discoverResultLink,
   discoverLatestPdfLink,
   extractElectionLinksForAi,
