@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-20T16:04:56.584Z",
+  "generated_at": "2026-12-25T10:56:32.197Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -9,7 +9,7 @@
     {
       "id": "2026-12-local",
       "name": "2026年12月 地方自治体選挙",
-      "description": "かすみがうら市議選・八千代市議選・茨城県議選など"
+      "description": "西東京市議選・福津市議選・かすみがうら市議選・八千代市議選・茨城県議選など"
     },
     {
       "id": "2026-11-local",
@@ -28,6 +28,106 @@
     }
   ],
   "elections": [
+    {
+      "id": "2026-12-27-tokyo-nishitokyo-city",
+      "event_id": "2026-12-local",
+      "prefecture": "東京都",
+      "municipality": "西東京市",
+      "name": "西東京市議会議員選挙",
+      "election_date": "2026-12-27",
+      "seats": 28,
+      "total_candidates": 34,
+      "portal_url": "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/index.html",
+      "source_url": "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/index.html",
+      "source_hash": null,
+      "portal_hashes": {
+        "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/topics/R812sigisen.html": "10f16b82f1c29d821e5b10488ff45e84a8228a183e300b7a3ba81ad39a82f6b3",
+        "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/index.html": "020adb1c467daa01769a11f70bfeee3d979a04b5cdf87566b1286d93b2521716",
+        "https://www.city.nishitokyo.lg.jp/": "c1945a9758a546dc5766401190558ec0d35230fc725de22e51c26c94859281c9"
+      },
+      "status": "pre_count",
+      "error_message": null,
+      "official_updated_at": "開票速報ページ未公開",
+      "fetched_at": "2026-12-25T10:56:27.878Z",
+      "progress_pct": 0,
+      "counted_votes": 0,
+      "total_votes_cast": null,
+      "remaining_votes_estimate": null,
+      "remaining_basis": null,
+      "seat_cutoff_votes": null,
+      "runner_up_votes": null,
+      "watched_summaries": [
+        {
+          "name": "鈴木 佑馬",
+          "status_tag": "公認・元職",
+          "found": false,
+          "rank": null,
+          "votes": null,
+          "zone": "unknown",
+          "diff_from_cutoff": null,
+          "votes_needed_to_lose": null,
+          "cutoff_label": null,
+          "surrounding": []
+        }
+      ],
+      "notes": "2026/12/27 投開票（7:00〜20:00投票）。届出表記は「鈴木 ゆうま」（同姓候補なし）。前回（2022年）は選管トピックス配下に横持ち時刻列HTML表で公開（21:30頃開始・23:50確定）。"
+    },
+    {
+      "id": "2026-12-27-fukuoka-fukutsu-city",
+      "event_id": "2026-12-local",
+      "prefecture": "福岡県",
+      "municipality": "福津市",
+      "name": "福津市議会議員一般選挙",
+      "election_date": "2026-12-27",
+      "seats": 18,
+      "total_candidates": 22,
+      "portal_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html",
+      "source_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html",
+      "source_hash": null,
+      "portal_hashes": {
+        "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html": "4120ffa9c5f63ef68d874912776f8080e2db4646502b787d498565c305d7fa19",
+        "https://www.city.fukutsu.lg.jp/shisei/senkyo/index.html": "43d040f71d93c56a69b16dbed14879bf0f28af8629abc02a1f39f9bff1c879a9",
+        "https://www.city.fukutsu.lg.jp/": "6eb17abc96ac7d0b4e8a4b24651c732de2741e4fd0a180a0463267ab9be6fd74"
+      },
+      "status": "pre_count",
+      "error_message": null,
+      "official_updated_at": "開票速報ページ未公開",
+      "fetched_at": "2026-12-25T10:56:32.197Z",
+      "progress_pct": 0,
+      "counted_votes": 0,
+      "total_votes_cast": null,
+      "remaining_votes_estimate": null,
+      "remaining_basis": null,
+      "seat_cutoff_votes": null,
+      "runner_up_votes": null,
+      "watched_summaries": [
+        {
+          "name": "平川 孝子",
+          "status_tag": "公認・新人",
+          "found": false,
+          "rank": null,
+          "votes": null,
+          "zone": "unknown",
+          "diff_from_cutoff": null,
+          "votes_needed_to_lose": null,
+          "cutoff_label": null,
+          "surrounding": []
+        },
+        {
+          "name": "野口 健太郎",
+          "status_tag": "推薦・新人",
+          "found": false,
+          "rank": null,
+          "votes": null,
+          "zone": "unknown",
+          "diff_from_cutoff": null,
+          "votes_needed_to_lose": null,
+          "cutoff_label": null,
+          "surrounding": []
+        }
+      ],
+      "notes": "2026/12/27 投開票（議会解散に伴う選挙・21:00開票開始）。届出表記は「平川 たかこ」「のぐち 健太郎」（同姓候補なし）。前回（2022年）は市公式HP上にHTML表（午後10時45分結了）で公開。"
+    },
     {
       "id": "2026-12-20-ibaraki-kasumigaura-city",
       "event_id": "2026-12-local",
