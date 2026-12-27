@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T13:47:13.506Z",
+  "generated_at": "2026-12-27T13:54:31.886Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -39,36 +39,115 @@
       "total_candidates": 34,
       "portal_url": "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/index.html",
       "source_url": "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/topics/20261227.html",
-      "source_hash": "bcc1b89e72aea5c72af52e1cbb6d8bc3e0d457dc9f9ce2ec507bb7e0bc746282",
+      "source_hash": "b8632fc93db83aad6789e8bcdc41bb5fecf46d3dbc048730abe14273eaf7f01a",
       "discovered_result_url": "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/topics/20261227.html",
       "portal_hashes": {
         "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/topics/R812sigisen.html": "eaeeb34b4fde009a40d36c241abfa66c7b4d979d7781be6f430239e0e5d1c4c1",
-        "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/index.html": "4f7bf564ec73190cc9ea1e53f39eb3884845e06917573776ca39a0530764f137",
+        "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/index.html": "11b2416534227583e492dec7691b03347e133c9b3f54b88497df993cf83644dc",
         "https://www.city.nishitokyo.lg.jp/": "e8a3b920e11cc6dfd94dde3b75486bf28023537411f2a4a4a17a1269e3e1f025"
       },
-      "status": "pre_count",
+      "status": "counting",
       "error_message": null,
-      "official_updated_at": "開票データ待機中",
-      "fetched_at": "2026-12-27T13:47:12.051Z",
-      "progress_pct": 0,
-      "counted_votes": 0,
+      "official_updated_at": null,
+      "fetched_at": "2026-12-27T13:54:30.667Z",
+      "progress_pct": null,
+      "counted_votes": 44800,
       "total_votes_cast": null,
       "remaining_votes_estimate": null,
       "remaining_basis": null,
-      "seat_cutoff_votes": null,
-      "runner_up_votes": null,
+      "seat_cutoff_votes": 600,
+      "runner_up_votes": 200,
       "watched_summaries": [
         {
           "name": "鈴木 佑馬",
+          "official_name": "鈴木 ゆうま",
           "status_tag": "公認・元職",
-          "found": false,
-          "rank": null,
-          "votes": null,
-          "zone": "unknown",
-          "diff_from_cutoff": null,
-          "votes_needed_to_lose": null,
-          "cutoff_label": null,
-          "surrounding": []
+          "found": true,
+          "rank": 5,
+          "votes": 2300,
+          "zone": "safe",
+          "diff_from_cutoff": 2100,
+          "votes_needed_to_lose": 24700,
+          "cutoff_label": "次点(29位)との差",
+          "surrounding": [
+            {
+              "index": 2,
+              "rank": 2,
+              "name": "吉田 あや",
+              "votes": 3400,
+              "diff_from_me": 1100,
+              "is_self": false,
+              "is_watched": false,
+              "in_seats": true,
+              "is_cutoff_border_after": false
+            },
+            {
+              "index": 3,
+              "rank": 3,
+              "name": "田村 ひろゆき",
+              "votes": 2600,
+              "diff_from_me": 300,
+              "is_self": false,
+              "is_watched": false,
+              "in_seats": true,
+              "is_cutoff_border_after": false
+            },
+            {
+              "index": 4,
+              "rank": 4,
+              "name": "かとう 涼子",
+              "votes": 2400,
+              "diff_from_me": 100,
+              "is_self": false,
+              "is_watched": false,
+              "in_seats": true,
+              "is_cutoff_border_after": false
+            },
+            {
+              "index": 5,
+              "rank": 5,
+              "name": "鈴木 ゆうま",
+              "votes": 2300,
+              "diff_from_me": 0,
+              "is_self": true,
+              "is_watched": true,
+              "in_seats": true,
+              "is_cutoff_border_after": false
+            },
+            {
+              "index": 6,
+              "rank": 6,
+              "name": "にわ なつみ",
+              "votes": 2200,
+              "diff_from_me": -100,
+              "is_self": false,
+              "is_watched": false,
+              "in_seats": true,
+              "is_cutoff_border_after": false
+            },
+            {
+              "index": 7,
+              "rank": 7,
+              "name": "酒井 ごう一郎",
+              "votes": 2100,
+              "diff_from_me": -200,
+              "is_self": false,
+              "is_watched": false,
+              "in_seats": true,
+              "is_cutoff_border_after": false
+            },
+            {
+              "index": 8,
+              "rank": 8,
+              "name": "納田 さおり",
+              "votes": 2000,
+              "diff_from_me": -300,
+              "is_self": false,
+              "is_watched": false,
+              "in_seats": true,
+              "is_cutoff_border_after": false
+            }
+          ]
         }
       ],
       "notes": "2026/12/27 投開票（7:00〜20:00投票）。届出表記は「鈴木 ゆうま」（同姓候補なし）。前回（2022年）は選管トピックス配下に横持ち時刻列HTML表で公開（21:30頃開始・23:50確定）。"
@@ -84,7 +163,7 @@
       "total_candidates": 22,
       "portal_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html",
       "source_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/21610.html",
-      "source_hash": "7341936871a15f343441b749d83bfdea8b439abb54e5554e8be3bcca54c049ce",
+      "source_hash": "32d968c2933ffb0c898dd851fcef54694ab9f846c9187b59521b76eff88a67d5",
       "discovered_result_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/21610.html",
       "portal_hashes": {
         "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html": "491403195fd8575ba1b8c900084a205be8c12ea816008f408518545a276fdda2",
@@ -94,7 +173,7 @@
       "status": "counting",
       "error_message": null,
       "official_updated_at": "午後10時30分",
-      "fetched_at": "2026-12-27T13:47:13.506Z",
+      "fetched_at": "2026-12-27T13:54:31.886Z",
       "progress_pct": 53.63,
       "counted_votes": 11000,
       "total_votes_cast": 20510,
