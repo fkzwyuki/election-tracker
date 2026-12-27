@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T12:17:29.254Z",
+  "generated_at": "2026-12-27T12:24:42.138Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -49,7 +49,7 @@
       "status": "pre_count",
       "error_message": null,
       "official_updated_at": "開票データ待機中",
-      "fetched_at": "2026-12-27T12:17:27.545Z",
+      "fetched_at": "2026-12-27T12:24:40.596Z",
       "progress_pct": 0,
       "counted_votes": 0,
       "total_votes_cast": null,
@@ -84,17 +84,17 @@
       "total_candidates": 22,
       "portal_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html",
       "source_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/21610.html",
-      "source_hash": "5d2a508ba75e7e41d16ea560c8692ee55c5d32aa453fbf77d0f83e05e7b9f7b3",
+      "source_hash": "6074698f97216b2ff4f3dd81d1e4fd5867d0b5486e990b758a5d5dfb270597be",
       "discovered_result_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/21610.html",
       "portal_hashes": {
-        "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html": "155dc43337e8a90172ad565347a2a14040cff6cf1cba0ad65f443598e264c1fb",
-        "https://www.city.fukutsu.lg.jp/shisei/senkyo/index.html": "b5da9fab41d501d58b3fc8ce57fd3c35240021d385230794803467faae69d7f7",
+        "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html": "74c7f9208a25fd36d882dbe79f453ac6effa0942d80261d2fcfc489bad43f446",
+        "https://www.city.fukutsu.lg.jp/shisei/senkyo/index.html": "945273f2a8e441210c8e3c6604f57647dc37b6882c39942486b51f5b065032c8",
         "https://www.city.fukutsu.lg.jp/": "c69158a058092c18eee8ba17428369ae13bfab63e3f2355e3fe386a8995bf38e"
       },
       "status": "pre_count",
       "error_message": null,
       "official_updated_at": "午後8時40分",
-      "fetched_at": "2026-12-27T12:17:29.254Z",
+      "fetched_at": "2026-12-27T12:24:42.138Z",
       "progress_pct": 0,
       "counted_votes": 0,
       "total_votes_cast": 20510,
