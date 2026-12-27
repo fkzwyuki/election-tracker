@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T14:34:41.721Z",
+  "generated_at": "2026-12-27T14:47:22.687Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -49,7 +49,7 @@
       "status": "counting",
       "error_message": null,
       "official_updated_at": null,
-      "fetched_at": "2026-12-27T14:34:40.508Z",
+      "fetched_at": "2026-12-27T14:47:21.773Z",
       "progress_pct": null,
       "counted_votes": 63000,
       "total_votes_cast": null,
@@ -163,7 +163,7 @@
       "total_candidates": 22,
       "portal_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html",
       "source_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/21610.html",
-      "source_hash": "e18cc99ab404e1decaa8fefd9c95e31c01e9663451988889811a27e513bdee0b",
+      "source_hash": "09b35fd074b270925344bbd2901550024059742e01e0a79f80b10a7a3f4dee65",
       "discovered_result_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/21610.html",
       "portal_hashes": {
         "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html": "491403195fd8575ba1b8c900084a205be8c12ea816008f408518545a276fdda2",
@@ -173,7 +173,7 @@
       "status": "final",
       "error_message": null,
       "official_updated_at": "午後11時04分",
-      "fetched_at": "2026-12-27T14:34:41.721Z",
+      "fetched_at": "2026-12-27T14:47:22.687Z",
       "progress_pct": 100,
       "counted_votes": 20280,
       "total_votes_cast": 20510,
