@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T15:34:31.287Z",
+  "generated_at": "2026-12-27T16:04:31.936Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -49,7 +49,7 @@
       "status": "counting",
       "error_message": null,
       "official_updated_at": null,
-      "fetched_at": "2026-12-27T15:34:31.286Z",
+      "fetched_at": "2026-12-27T16:04:31.935Z",
       "progress_pct": null,
       "counted_votes": 63000,
       "total_votes_cast": null,
