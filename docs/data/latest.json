@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T15:04:30.104Z",
+  "generated_at": "2026-12-27T15:34:31.287Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -39,7 +39,7 @@
       "total_candidates": 34,
       "portal_url": "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/index.html",
       "source_url": "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/topics/20261227.html",
-      "source_hash": "84a34306360ef875ee98452f68dc2c12d6b9cbe66c692c1c721140db448000f0",
+      "source_hash": "460bb29549a18dac02b3c9d61366eae551db4f109db02098b8218bf61d30b581",
       "discovered_result_url": "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/topics/20261227.html",
       "portal_hashes": {
         "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/topics/R812sigisen.html": "eaeeb34b4fde009a40d36c241abfa66c7b4d979d7781be6f430239e0e5d1c4c1",
@@ -49,7 +49,7 @@
       "status": "counting",
       "error_message": null,
       "official_updated_at": null,
-      "fetched_at": "2026-12-27T15:04:30.103Z",
+      "fetched_at": "2026-12-27T15:34:31.286Z",
       "progress_pct": null,
       "counted_votes": 63000,
       "total_votes_cast": null,
