@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-27T11:34:33.336Z",
+  "generated_at": "2026-12-27T12:04:34.250Z",
   "mode": "live",
   "party": {
     "name": "国民民主党",
@@ -44,12 +44,12 @@
       "portal_hashes": {
         "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/topics/R812sigisen.html": "eaeeb34b4fde009a40d36c241abfa66c7b4d979d7781be6f430239e0e5d1c4c1",
         "https://www.city.nishitokyo.lg.jp/siseizyoho/senkyo/index.html": "4f7bf564ec73190cc9ea1e53f39eb3884845e06917573776ca39a0530764f137",
-        "https://www.city.nishitokyo.lg.jp/": "78eb022c80da2df29165bcf385e4940d9ac6bf26b91d2c329cbe1dcbb9b65f81"
+        "https://www.city.nishitokyo.lg.jp/": "f252a1eb94452f2a061cd510c20b58c37640773f6c7f78d9c054dcac95a60f17"
       },
       "status": "pre_count",
       "error_message": null,
       "official_updated_at": "開票データ待機中",
-      "fetched_at": "2026-12-27T11:34:29.305Z",
+      "fetched_at": "2026-12-27T12:04:32.798Z",
       "progress_pct": 0,
       "counted_votes": 0,
       "total_votes_cast": null,
@@ -83,20 +83,21 @@
       "seats": 18,
       "total_candidates": 22,
       "portal_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html",
-      "source_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html",
-      "source_hash": null,
+      "source_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/21610.html",
+      "source_hash": "5d572762ce622fb1cc0067faac61af2fcea67d37dacc26eb990258699385575b",
+      "discovered_result_url": "https://www.city.fukutsu.lg.jp/shisei/senkyo/21610.html",
       "portal_hashes": {
-        "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html": "c7cd31e76a4170c7942eeb64ac3ee09c7d1ddcb77d5b170225cbbb07b5f4ce0d",
-        "https://www.city.fukutsu.lg.jp/shisei/senkyo/index.html": "2bca39a12f32fa5ee27fa2059c1db1c22b795220f33a01e0c4bd1eb2011a1699",
+        "https://www.city.fukutsu.lg.jp/shisei/senkyo/2027shigi.html": "39faa800bbbb3f1a1fd1ebb14ae8240137bbace537e50bde56b5ff2e07099ad1",
+        "https://www.city.fukutsu.lg.jp/shisei/senkyo/index.html": "f1589d822bf089d121fff72d882850f47c61ce47e357b8f566381ec30882383c",
         "https://www.city.fukutsu.lg.jp/": "c69158a058092c18eee8ba17428369ae13bfab63e3f2355e3fe386a8995bf38e"
       },
       "status": "pre_count",
       "error_message": null,
-      "official_updated_at": "開票速報ページ未公開",
-      "fetched_at": "2026-12-27T11:34:33.336Z",
+      "official_updated_at": "午後8時40分",
+      "fetched_at": "2026-12-27T12:04:34.250Z",
       "progress_pct": 0,
       "counted_votes": 0,
-      "total_votes_cast": null,
+      "total_votes_cast": 20510,
       "remaining_votes_estimate": null,
       "remaining_basis": null,
       "seat_cutoff_votes": null,
