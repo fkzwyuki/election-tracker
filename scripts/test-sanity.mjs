@@ -742,4 +742,31 @@ test('Marumori metadata prefers 投票総数 over 期日前投票者数 and pass
   assert.equal(sanity.ok, true, sanity.reasons.join(' / '));
 });
 
+// 23. 西東京市（2026-12-27）: 「100パーセント」＋「※最終確定値」を確定・100%・23時50分として認識
+test('Nishitokyo 2026-12-27 katakana percent and 最終確定値 metadata are recognized as final', () => {
+  const nishitokyoHtml = `
+    <html><body>
+      <h2>開票結果（届出順）</h2>
+      <p>更新 23時28分現在</p>
+      <table>
+        <tr>
+          <th>当選</th><th>候補者名</th><th>党派名</th>
+          <th>22時30分<br>開票率<br>（67.64パーセント）</th>
+          <th>23時00分<br>開票率<br>（95.12パーセント）</th>
+          <th>23時30分<br>開票率<br>※当日速報値<br>（100パーセント）</th>
+          <th>23時50分<br>開票率<br>※最終確定値<br>（100パーセント）</th>
+        </tr>
+        <tr>
+          <td>○</td><td>鈴木 ゆうま</td><td>国民民主党</td>
+          <td>2,300</td><td>2,500</td><td>2,519.000</td><td>2,519.000</td>
+        </tr>
+      </table>
+    </body></html>
+  `;
+  const meta = parseMetadataFromHtml(nishitokyoHtml);
+  assert.equal(meta.progressPct, 100);
+  assert.equal(meta.isFinal, true);
+  assert.equal(meta.officialUpdatedAt, '23時50分');
+});
+
 console.log(`\n全 ${passed} 件のオフライン検証テストに合格しました。`);

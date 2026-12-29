@@ -913,14 +913,15 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
       if (Number.isFinite(v) && v >= 0 && v <= 100) progressValues.push(v);
     }
   };
-  const defaultProgressRe = /開票率[：:\s]*([0-9]+(?:\.[0-9]+)?)\s*[%％]/;
+  const defaultProgressRe =
+    /開票率(?:[：:\s]|※[^\s（(0-9]{1,12})*[（(]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:[%％]|パーセント)/;
   if (parserCfg.progress_regex) collectProgress(new RegExp(parserCfg.progress_regex));
   collectProgress(defaultProgressRe);
   // 横持ち複数時刻列の「開票率 99.04% -% -% 100%」行から最新(最大)の開票率を抽出
-  const progressRowRe = /開票率(?:\s+(?:[0-9]+(?:\.[0-9]+)?|-)\s*[%％]){2,}/g;
+  const progressRowRe = /開票率(?:\s+(?:[0-9]+(?:\.[0-9]+)?|-)\s*(?:[%％]|パーセント)){2,}/g;
   let prm;
   while ((prm = progressRowRe.exec(plainText)) !== null) {
-    for (const nm of prm[0].matchAll(/([0-9]+(?:\.[0-9]+)?)\s*[%％]/g)) {
+    for (const nm of prm[0].matchAll(/([0-9]+(?:\.[0-9]+)?)\s*(?:[%％]|パーセント)/g)) {
       const v = Number(nm[1]);
       if (Number.isFinite(v) && v >= 0 && v <= 100) progressValues.push(v);
     }
@@ -945,9 +946,12 @@ function parseMetadataFromHtml(html, parserCfg = {}) {
     matchNonPrefixVotes(secondaryTotalVotesRe);
 
   const finalTimeMatch = plainText.match(
-    /(?:確定時刻|確定|結了)[：:\s（(]*((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)|((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)\s*(?:確定|結了)/
+    /(?:確定時刻|最終確定値|最終確定|確定|結了)[：:\s（(]*((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)|((?:午前|午後)?[0-9]{1,2}時[0-9]{1,2}分)(?:\s*開票率)?\s*※?(?:最終確定値|最終確定|確定|結了)/
   );
-  const hasFinalHeading = /(?:開票結果|開票速報)\s*[（(【\[]\s*(?:確定|最終|結了)\s*[）)】\]]/.test(plainText);
+  const hasFinalHeading =
+    /(?:開票結果|開票速報)\s*[（(【\[]\s*(?:確定|最終|結了)\s*[）)】\]]|※\s*最終確定値/.test(
+      plainText
+    );
   const kaihyoIdx = plainText.indexOf('開票状況') !== -1 ? plainText.indexOf('開票状況') : plainText.indexOf('開票');
   let kaihyoSlice = kaihyoIdx !== -1 ? plainText.slice(kaihyoIdx) : plainText;
   const candidateListIdx = kaihyoSlice.search(/立候補(?:届出|者一覧)/);
