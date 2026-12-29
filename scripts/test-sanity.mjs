@@ -7,8 +7,12 @@ import { fileURLToPath } from 'node:url';
 import {
   resolvePortalUrls,
   isPdfUrl,
+  isUnsupportedDocUrl,
+  scoreElectionDateMatch,
+  fetchWithRetry,
   discoverResultLink,
   discoverLatestPdfLink,
+  extractElectionLinksForAi,
   extractTables,
   hasCandidateTableHeader,
   parseCandidatesFromTables,
@@ -768,5 +772,128 @@ test('Nishitokyo 2026-12-27 katakana percent and 最終確定値 metadata are re
   assert.equal(meta.isFinal, true);
   assert.equal(meta.officialUpdatedAt, '23時50分');
 });
+
+// 24. 宮崎県知事選: Excel (.xls) と投票内訳/見え消しを除外し、候補者別PDFを優先選択
+test('Miyazaki Excel+PDF page skips .xls and breakdown links and picks candidate PDF', () => {
+  const html = `
+    <html><body>
+      <ul>
+        <li><a href="/documents/113304/113304_20261228003201-1.xls">確定開票結果（候補者別）（エクセル：39KB）</a></li>
+        <li><a href="/documents/113304/113304_20261228003234-1.pdf">確定開票結果（候補者別）（PDF：87KB）</a></li>
+        <li><a href="/documents/113304/113304_20261228171313-1.pdf">【12月28日訂正】確定開票結果（投票内訳）（PDF：173KB）</a></li>
+        <li><a href="/documents/113304/113304_20261228171245-1.pdf">【12月28日訂正：見え消し】確定開票結果（投票内訳）（PDF：173KB）</a></li>
+      </ul>
+    </body></html>
+  `;
+  const hit = discoverResultLink(
+    html,
+    'https://www.pref.miyazaki.lg.jp/senkyo/kense/senkyo/20261016090038.html',
+    ['開票結果', '開票速報', '開票状況', '開票'],
+    [],
+    { electionName: '宮崎県知事選挙', electionDate: '2026-12-27' }
+  );
+  assert.ok(hit);
+  assert.equal(hit.url, 'https://www.pref.miyazaki.lg.jp/documents/113304/113304_20261228003234-1.pdf');
+  assert.equal(isUnsupportedDocUrl('https://example.lg.jp/a.xlsx?dl=1'), true);
+  assert.equal(isUnsupportedDocUrl('https://example.lg.jp/a.pdf'), false);
+});
+
+// 25. 東庄町長選: 無日付の過去町議補選リンクではなく、日付・種別一致の最新町長選リンクを選択
+test('Tohnosho portal prefers dated 2026-12-27 mayor link over undated council by-election link', () => {
+  const html = `
+    <html><body>
+      <ul>
+        <li><a href="/gyoseijoho/senkyo/senkyokekka/3892.html">東庄町議会議員補欠選挙 開票結果</a></li>
+        <li><a href="/gyoseijoho/senkyo/senkyokekka/5733.html">令和5年11月19日執行 東庄町議会議員一般選挙 開票結果</a></li>
+        <li><a href="/gyoseijoho/senkyo/senkyokekka/9075.html">令和8年12月27日執行 東庄町長選挙および東庄町議会議員補欠選挙 開票結果</a></li>
+      </ul>
+    </body></html>
+  `;
+  const hit = discoverResultLink(
+    html,
+    'https://www.town.tohnosho.chiba.jp/gyoseijoho/senkyo/index.html',
+    ['開票結果', '開票速報', '開票状況', '開票'],
+    [],
+    { electionName: '東庄町長選挙', electionDate: '2026-12-27' }
+  );
+  assert.ok(hit);
+  assert.equal(hit.url, 'https://www.town.tohnosho.chiba.jp/gyoseijoho/senkyo/senkyokekka/9075.html');
+  assert.equal(scoreElectionDateMatch('令和8年12月27日執行 東庄町長選挙', '/9075.html', '2026-12-27'), 8);
+  assert.equal(scoreElectionDateMatch('令和5年11月19日執行 東庄町議会議員一般選挙', '/5733.html', '2026-12-27'), -6);
+});
+
+// 26. AIリンク抽出は .xls/.xlsx/.docx/.zip を除外し、.pdf/.html のみ残す
+test('extractElectionLinksForAi excludes Excel, Word, and ZIP files while keeping HTML and PDF', () => {
+  const html = `
+    <html><body>
+      <a href="/a.xls">開票結果（Excel）</a>
+      <a href="/b.xlsx">開票結果（xlsx）</a>
+      <a href="/c.docx">開票結果（Word）</a>
+      <a href="/d.zip">開票結果（ZIP）</a>
+      <a href="/e.pdf">開票結果（PDF）</a>
+      <a href="/f.html">開票結果（HTML）</a>
+    </body></html>
+  `;
+  const links = extractElectionLinksForAi(html, 'https://example.lg.jp/senkyo/index.html');
+  assert.deepEqual(
+    links.map((l) => l.url),
+    ['https://example.lg.jp/e.pdf', 'https://example.lg.jp/f.html']
+  );
+});
+
+// 27. fetchWithRetry は一時エラー・HTTP 503を1回リトライし、HTTP 404は即失敗する
+let asyncTestPassed = false;
+async function runAsyncTests() {
+  // 27a: 一時的ネットワークエラー -> 2回目で成功
+  let calls = 0;
+  const res1 = await fetchWithRetry('https://example.lg.jp/ok1', {
+    maxRetries: 1,
+    backoffMs: 1,
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError('fetch failed');
+      return { ok: true, status: 200, statusText: 'OK' };
+    },
+  });
+  assert.equal(res1.status, 200);
+  assert.equal(calls, 2);
+
+  // 27b: HTTP 503 -> 2回目で成功
+  calls = 0;
+  const res2 = await fetchWithRetry('https://example.lg.jp/ok2', {
+    maxRetries: 1,
+    backoffMs: 1,
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return { ok: false, status: 503, statusText: 'Service Unavailable' };
+      return { ok: true, status: 200, statusText: 'OK' };
+    },
+  });
+  assert.equal(res2.status, 200);
+  assert.equal(calls, 2);
+
+  // 27c: HTTP 404 -> リトライせず即失敗
+  calls = 0;
+  await assert.rejects(
+    () =>
+      fetchWithRetry('https://example.lg.jp/missing', {
+        maxRetries: 1,
+        backoffMs: 1,
+        fetchImpl: async () => {
+          calls += 1;
+          return { ok: false, status: 404, statusText: 'Not Found' };
+        },
+      }),
+    /HTTP 404/
+  );
+  assert.equal(calls, 1);
+
+  asyncTestPassed = true;
+  passed += 1;
+  console.log('PASS: fetchWithRetry retries transient network error and 503 once, fails immediately on 404');
+}
+
+await runAsyncTests();
+assert.equal(asyncTestPassed, true);
 
 console.log(`\n全 ${passed} 件のオフライン検証テストに合格しました。`);

@@ -80,14 +80,41 @@ function stripTags(html) {
 // HTTP取得（Shift_JIS / EUC-JP / UTF-8 自動判定）
 // ---------------------------------------------------------------------------
 
-async function fetchHtml(url, encodingHint = 'auto') {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT },
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ${res.statusText} (${url})`);
+async function fetchWithRetry(
+  url,
+  { headers = {}, timeoutMs = 20000, maxRetries = 1, backoffMs = 1500, fetchImpl = fetch } = {}
+) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const res = await fetchImpl(url, {
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (res.ok) return res;
+      if (attempt < maxRetries && (res.status >= 500 || res.status === 429)) {
+        await sleep(backoffMs);
+        continue;
+      }
+      throw new Error(`HTTP ${res.status} ${res.statusText} (${url})`);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxRetries && !/^HTTP [1-4]\d\d\b/.test(err?.message || '')) {
+        await sleep(backoffMs);
+        continue;
+      }
+      throw err;
+    }
   }
+  throw lastErr || new Error(`Fetch failed (${url})`);
+}
+
+async function fetchHtml(url, encodingHint = 'auto') {
+  const res = await fetchWithRetry(url, {
+    headers: { 'User-Agent': USER_AGENT },
+    timeoutMs: 20000,
+    maxRetries: 1,
+  });
   const buf = Buffer.from(await res.arrayBuffer());
   const hash = crypto.createHash('sha256').update(buf).digest('hex');
 
@@ -124,7 +151,57 @@ function isPdfUrl(url) {
   return /\.pdf(?:$|\?)/i.test(String(url || '').trim());
 }
 
-function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結果'], excludeKeywords = []) {
+function isUnsupportedDocUrl(url) {
+  return /\.(?:xlsx?|xlsm|docx?|pptx?|csv|zip|lzh)(?:$|\?)/i.test(String(url || '').trim());
+}
+
+function scoreElectionDateMatch(text, href, electionDate) {
+  if (!electionDate) return 0;
+  const dm = String(electionDate).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!dm) return 0;
+  const year = Number(dm[1]);
+  const month = Number(dm[2]);
+  const day = Number(dm[3]);
+  const reiwa = year - 2018;
+  const mm = String(month).padStart(2, '0');
+  const dd = String(day).padStart(2, '0');
+
+  const normText = normalizeText(text);
+  const hrefStr = String(href || '');
+  const exactRe = new RegExp(
+    `令和${reiwa}年${month}月${day}日|R${reiwa}[./-]0?${month}[./-]0?${day}|${year}年0?${month}月0?${day}日|${year}[/-]0?${month}[/-]0?${day}`,
+    'i'
+  );
+  if (exactRe.test(normText) || hrefStr.includes(`${year}${mm}${dd}`)) {
+    return 8;
+  }
+
+  const hasTargetYear =
+    normText.includes(`令和${reiwa}年`) ||
+    normText.includes(`${year}年`) ||
+    new RegExp(`\\bR${reiwa}(?:年|[^0-9]|$)`).test(normText) ||
+    hrefStr.includes(String(year));
+  const hasTargetMonthDay = new RegExp(`(?<!\\d)0?${month}月0?${day}日`).test(normText);
+  if (hasTargetYear && hasTargetMonthDay) return 8;
+  if (hasTargetMonthDay) return 4;
+  if (hasTargetYear) return 3;
+
+  const reiwaMatches = [...normText.matchAll(/令和(\d+)年/g)];
+  if (reiwaMatches.some((m) => Number(m[1]) !== reiwa)) return -6;
+  const yearMatches = [...normText.matchAll(/(20\d{2})年/g)];
+  if (yearMatches.some((m) => Number(m[1]) !== year)) return -6;
+
+  return 0;
+}
+
+function discoverResultLink(
+  html,
+  baseUrl,
+  keywords = ['開票', '速報', '結果'],
+  excludeKeywords = [],
+  options = {}
+) {
+  const { electionName = '', electionDate = '' } = options || {};
   const linkRegex = /<a\s+[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   const candidates = [];
   let m;
@@ -132,12 +209,17 @@ function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結�
     const href = m[1].trim();
     const text = stripTags(m[2]);
     if (!href || href.startsWith('#') || href.startsWith('javascript:')) continue;
+    if (isUnsupportedDocUrl(href)) continue;
+    if (/(?:エクセル|excel|ワード|word|csv)/i.test(text) && !/pdf/i.test(text)) continue;
     if (text.includes('過去')) continue;
     if (excludeKeywords.some((kw) => kw && text.includes(kw))) continue;
     if (
       /評価結果|プロポーザル|審査結果|入札結果|選定結果|採用試験|検定結果|調査結果/.test(text) &&
       !/選挙|開票/.test(text)
     ) {
+      continue;
+    }
+    if (/有効[・･]?無効|党派別|投票者数|投票内訳|見え消し/.test(text) && !/候補者別/.test(text)) {
       continue;
     }
     if (/開票について/.test(text) && !/速報|結果|状況/.test(text)) {
@@ -154,11 +236,18 @@ function discoverResultLink(html, baseUrl, keywords = ['開票', '速報', '結�
     }
     if (text.includes('開票速報') || text.includes('開票結果')) score += 5;
     else if (text.includes('開票状況')) score += 2;
+    if (text.includes('候補者別')) score += 3;
 
     const timeKey = extractTimeSortKey(text);
     if (text.includes('開票') && timeKey > 0) score += 6;
     if (/(?:投票[・･]?開票|投開票)/.test(text) && timeKey === 0) score -= 1;
     if (href.toLowerCase().endsWith('.pdf')) score -= 1; // HTML表を優先
+
+    score += scoreElectionDateMatch(text, href, electionDate);
+    if (electionName) {
+      const kindScore = scoreElectionKindMatch(electionName, text);
+      if (kindScore !== 0) score += kindScore * 3;
+    }
 
     if (score > 0) {
       try {
@@ -328,13 +417,11 @@ function discoverLatestPdfLink(html, baseUrl, keywords = DEFAULT_PDF_KEYWORDS, e
 // ---------------------------------------------------------------------------
 
 async function fetchBinary(url) {
-  const res = await fetch(url, {
+  const res = await fetchWithRetry(url, {
     headers: { 'User-Agent': USER_AGENT },
-    signal: AbortSignal.timeout(30000),
+    timeoutMs: 30000,
+    maxRetries: 1,
   });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ${res.statusText} (${url})`);
-  }
   const buf = Buffer.from(await res.arrayBuffer());
   const hash = crypto.createHash('sha256').update(buf).digest('hex');
   return { buf, hash, finalUrl: res.url, contentType: res.headers.get('content-type') || '' };
@@ -570,6 +657,7 @@ function extractElectionLinksForAi(html, baseUrl, options = {}) {
     const rawHref = m[1].trim();
     if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || rawHref.startsWith('mailto:')) continue;
     const href = decodeHtmlEntities(rawHref).trim();
+    if (isUnsupportedDocUrl(href)) continue;
     const text = stripTags(m[2]);
     if (!text) continue;
     let abs = '';
@@ -1532,7 +1620,8 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
             portal.html,
             portal.finalUrl,
             electionCfg.discover_link_keywords,
-            electionCfg.exclude_link_keywords || []
+            electionCfg.exclude_link_keywords || [],
+            { electionName: electionCfg.name, electionDate: electionCfg.election_date }
           );
           if (discovered) {
             console.log(`[${electionCfg.id}] 速報リンク検出 (${portalUrl}): ${discovered.text} -> ${discovered.url}`);
@@ -1586,7 +1675,8 @@ async function collectSingleElection(electionCfg, prevReport, options = {}) {
             hubPage.html,
             hubPage.finalUrl,
             electionCfg.discover_link_keywords,
-            electionCfg.exclude_link_keywords || []
+            electionCfg.exclude_link_keywords || [],
+            { electionName: electionCfg.name, electionDate: electionCfg.election_date }
           );
           if (hubDisc) {
             console.log(`[${electionCfg.id}] 2ホップ先で速報リンク検出 (${hub.url}): ${hubDisc.text} -> ${hubDisc.url}`);
@@ -1936,8 +2026,11 @@ async function main() {
 export {
   resolvePortalUrls,
   isPdfUrl,
+  isUnsupportedDocUrl,
   isPdfLinkAnchor,
   scoreElectionKindMatch,
+  scoreElectionDateMatch,
+  fetchWithRetry,
   discoverResultLink,
   discoverLatestPdfLink,
   extractElectionLinksForAi,
